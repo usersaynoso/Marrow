@@ -62,7 +62,7 @@ export function Modal({ open, onClose, title, description, children, footer, wid
   useOverlay(open, onClose, ref)
   if (!open) return null
   return createPortal(
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+    <div data-glass-skip="" className="fixed inset-0 z-50 flex items-center justify-center p-4">
       <div className="anim-fade absolute inset-0 bg-black/35" onClick={onClose} aria-hidden />
       <div ref={ref} role="dialog" aria-modal="true" aria-labelledby={titleId} tabIndex={-1} className={cx('anim-rise relative max-h-[calc(100dvh-2rem)] w-full outline-none', widest ? 'max-w-5xl' : wide ? 'max-w-3xl' : 'max-w-lg')}>
         <Card className="flex max-h-[calc(100dvh-2rem)] flex-col">
@@ -92,7 +92,7 @@ export function Drawer({ open, onClose, title, description, children, footer }: 
   useOverlay(open, onClose, ref)
   if (!open) return null
   return createPortal(
-    <div className="fixed inset-0 z-50 flex justify-end p-3">
+    <div data-glass-skip="" className="fixed inset-0 z-50 flex justify-end p-3">
       <div className="anim-fade absolute inset-0 bg-black/30" onClick={onClose} aria-hidden />
       <div ref={ref} role="dialog" aria-modal="true" aria-labelledby={titleId} tabIndex={-1} className="anim-slide relative h-full w-full max-w-xl outline-none">
         <Card className="flex h-full flex-col">

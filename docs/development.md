@@ -78,4 +78,4 @@ Every pull request must pass these. The workflow is [.github/workflows/ci.yml](.
 
 ## Releasing
 
-Pushing a tag such as `v1.0.0` runs [.github/workflows/release.yml](../.github/workflows/release.yml): tests, binaries for every platform, Linux packages, the multi-architecture image on GitHub's registry, and a GitHub release with checksums.
+See [Releasing](releasing.md). In short: pushing a tag such as `v0.1.3` runs [.github/workflows/release.yml](../.github/workflows/release.yml), which tests, builds for every system and publishes a pre-release. Versions stay at 0.1.x.

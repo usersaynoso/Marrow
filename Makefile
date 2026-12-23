@@ -1,4 +1,4 @@
-VERSION ?= $(shell git describe --tags --always 2>/dev/null || echo 1.0.0-dev)
+VERSION ?= $(shell git describe --tags --always 2>/dev/null || echo 0.1.0-dev)
 LDFLAGS := -s -w -X github.com/usersaynoso/marrow/internal/config.Version=$(VERSION)
 PLATFORMS ?= linux/amd64 linux/arm64 linux/arm darwin/amd64 darwin/arm64 windows/amd64
 IMAGE ?= ghcr.io/usersaynoso/marrow
@@ -41,10 +41,12 @@ dist:
 		CGO_ENABLED=0 GOOS=$$os GOARCH=$$arch go build -trimpath -ldflags "$(LDFLAGS)" -o dist/$$os-$$arch/marrowctl$$ext ./cmd/marrowctl || exit 1; \
 	done
 
-# deb, rpm and apk packages in dist/. Needs nfpm and "make dist".
+# deb, rpm and apk packages in dist/. Needs nfpm and "make dist". nfpm fills
+# in $${ARCH} for "arch:" but not inside file paths, so sed does those.
 package:
+	@sed 's|linux-$${ARCH}|linux-$(ARCH)|g' deploy/packaging/nfpm.yaml > dist/nfpm-$(ARCH).yaml
 	@for f in deb rpm apk; do \
-		VERSION=$(patsubst v%,%,$(VERSION)) ARCH=$(ARCH) nfpm package --config deploy/packaging/nfpm.yaml --packager $$f --target dist/ || exit 1; \
+		VERSION=$(patsubst v%,%,$(VERSION)) ARCH=$(ARCH) nfpm package --config dist/nfpm-$(ARCH).yaml --packager $$f --target dist/ || exit 1; \
 	done
 
 # A multi-architecture image. Add PUSH=1 to push it.

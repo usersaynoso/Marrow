@@ -1,6 +1,6 @@
 # Native packages (deb, rpm, apk, Arch) with nfpm: https://nfpm.goreleaser.com
 #
-#   make package VERSION=1.0.0 ARCH=amd64
+#   make package VERSION=0.1.0 ARCH=amd64
 #
 name: marrow
 arch: ${ARCH}

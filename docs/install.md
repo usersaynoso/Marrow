@@ -68,7 +68,7 @@ Copy the binaries to `/usr/local/bin` and install ffmpeg (`brew install ffmpeg`)
 
 ## Windows
 
-The Windows build compiles and is published, but it has not been tested on a Windows machine for v1.0. Hardlinks need the library and downloads on the same NTFS volume. Treat it as experimental.
+The Windows build compiles and is published, but it has not been tested on a Windows machine. Hardlinks need the library and downloads on the same NTFS volume. Treat it as experimental.
 
 ## Behind a reverse proxy
 

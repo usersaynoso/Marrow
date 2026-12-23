@@ -9,7 +9,7 @@ import (
 )
 
 // Version is stamped at build time with -ldflags "-X .../config.Version=...".
-var Version = "1.0.0-dev"
+var Version = "0.1.0-dev"
 
 // Config is the process-level configuration. Everything a user can change at
 // runtime lives in the settings table instead; this is only what is needed to
