@@ -1,0 +1,545 @@
+package engine
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/usersaynoso/marrow/internal/db"
+	"github.com/usersaynoso/marrow/internal/download"
+	"github.com/usersaynoso/marrow/internal/events"
+	"github.com/usersaynoso/marrow/internal/indexer"
+	"github.com/usersaynoso/marrow/internal/release"
+	"github.com/usersaynoso/marrow/internal/sched"
+)
+
+// activeStatuses are queue rows the engine still watches in the client.
+const activeStatuses = `('queued','downloading','stalled')`
+
+type queueRow struct {
+	ID           int64
+	ItemID       int64
+	EpisodeIDs   []int64
+	ClientID     int64
+	IndexerID    int64
+	ClientItemID string
+	Title        string
+	GUID         string
+	Protocol     string
+	Size         int64
+	Status       string
+	Progress     float64
+	StalledSince int64
+	Retries      int
+	AddedAt      int64
+	OutputPath   string
+}
+
+func (e *Engine) queueRows(ctx context.Context, where string, args ...any) ([]queueRow, error) {
+	rows, err := e.DB.Rows(ctx, `SELECT * FROM queue_items WHERE `+where, args...)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]queueRow, 0, len(rows))
+	for _, r := range rows {
+		prog, _ := r["progress"].(float64)
+		out = append(out, queueRow{ID: num(r["id"]), ItemID: num(r["media_item_id"]), EpisodeIDs: parseIDs(str(r["episode_ids"])), ClientID: num(r["download_client_id"]), IndexerID: num(r["indexer_id"]),
+			ClientItemID: str(r["client_item_id"]), Title: str(r["release_title"]), GUID: str(r["guid"]), Protocol: str(r["protocol"]), Size: num(r["size_bytes"]), Status: str(r["status"]),
+			Progress: prog, StalledSince: num(r["stalled_since"]), Retries: int(num(r["retries"])), AddedAt: num(r["added_at"]), OutputPath: str(r["output_path"])})
+	}
+	return out, nil
+}
+
+// PollQueue syncs the queue with the download clients: progress, completion,
+// failures and stalls.
+func (e *Engine) PollQueue(ctx context.Context) error {
+	rows, err := e.queueRows(ctx, `status IN `+activeStatuses+` ORDER BY id`)
+	if err != nil || len(rows) == 0 {
+		return err
+	}
+	cfg := e.Config(ctx)
+	byClient := map[int64][]queueRow{}
+	for _, r := range rows {
+		byClient[r.ClientID] = append(byClient[r.ClientID], r)
+	}
+	var firstErr error
+	for clientID, list := range byClient {
+		if clientID == 0 {
+			for _, q := range list {
+				e.failQueue(ctx, q, "its download client was removed", false, cfg)
+			}
+			continue
+		}
+		cl, cr, err := e.ClientByID(ctx, clientID)
+		var items []download.Item
+		if err == nil {
+			pctx, cancel := context.WithTimeout(ctx, 45*time.Second)
+			items, err = cl.Items(pctx)
+			cancel()
+		}
+		if err != nil {
+			if firstErr == nil {
+				firstErr = fmt.Errorf("download client: %w", err)
+			}
+			e.Hub.Publish(events.TopicHealth, map[string]any{"client": clientID, "ok": false, "error": err.Error()})
+			continue
+		}
+		index := map[string]*download.Item{}
+		for i := range items {
+			index[strings.ToLower(items[i].ID)] = &items[i]
+		}
+		for _, q := range list {
+			it := index[strings.ToLower(q.ClientItemID)]
+			if it == nil {
+				// Clients take a moment to list a new item; after that, a
+				// missing item was removed behind Marrow's back.
+				if e.Now().Unix()-q.AddedAt > 300 {
+					e.failQueue(ctx, q, "it disappeared from "+cr.Name, false, cfg)
+				}
+				continue
+			}
+			e.applyItem(ctx, q, it, cr, cfg)
+		}
+	}
+	return firstErr
+}
+
+func (e *Engine) applyItem(ctx context.Context, q queueRow, it *download.Item, cr *ClientRow, cfg Config) {
+	now := e.Now().Unix()
+	switch it.State {
+	case download.StateCompleted:
+		path := download.MapPath(it.OutputPath, cr.Mappings)
+		_, _ = e.DB.ExecContext(ctx, `UPDATE queue_items SET status = 'completed', progress = 1, output_path = ?, stalled_since = NULL, error = '', updated_at = ? WHERE id = ? AND status IN `+activeStatuses, path, now, q.ID)
+		e.Hub.Publish(events.TopicQueue, map[string]any{"op": "completed", "id": q.ID, "item": q.ItemID})
+		if e.OnCompleted != nil {
+			e.OnCompleted(ctx, q.ID)
+		}
+	case download.StateFailed:
+		e.failQueue(ctx, q, firstNonEmpty(it.Error, "the download client reported a failure"), true, cfg)
+	default:
+		status := "downloading"
+		if it.State == download.StateQueued || it.State == download.StatePaused {
+			status = "queued"
+		}
+		var stalledSince any
+		// A stall only counts while nothing is arriving.
+		if it.Stalled && it.State == download.StateDownloading && it.Progress <= q.Progress+0.0001 {
+			since := q.StalledSince
+			if since == 0 {
+				since = now
+			}
+			stalledSince = since
+			status = "stalled"
+			if cfg.StallMinutes > 0 && now-since >= int64(cfg.StallMinutes)*60 {
+				e.failQueue(ctx, q, fmt.Sprintf("stalled for %d minutes with nobody to download from", (now-since)/60), true, cfg)
+				return
+			}
+		}
+		if status != q.Status || it.Progress != q.Progress || (stalledSince == nil) != (q.StalledSince == 0) {
+			_, _ = e.DB.ExecContext(ctx, `UPDATE queue_items SET status = ?, progress = ?, stalled_since = ?, size_bytes = CASE WHEN ? > 0 THEN ? ELSE size_bytes END, updated_at = ? WHERE id = ?`,
+				status, it.Progress, stalledSince, it.SizeBytes, it.SizeBytes, now, q.ID)
+			e.Hub.Publish(events.TopicQueue, map[string]any{"op": "progress", "id": q.ID, "item": q.ItemID, "status": status, "progress": it.Progress, "speed": it.SpeedBps, "eta": it.ETASeconds})
+		}
+	}
+}
+
+func firstNonEmpty(vals ...string) string {
+	for _, v := range vals {
+		if v != "" {
+			return v
+		}
+	}
+	return ""
+}
+
+// failQueue marks a download failed, blocklists the release, removes it from
+// the client and (within the retry budget) looks for a replacement.
+func (e *Engine) failQueue(ctx context.Context, q queueRow, reason string, removeFromClient bool, cfg Config) {
+	now := e.Now().Unix()
+	res, err := e.DB.ExecContext(ctx, `UPDATE queue_items SET status = 'failed', error = ?, updated_at = ? WHERE id = ? AND status NOT IN ('failed','imported')`, reason, now, q.ID)
+	if err != nil {
+		return
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return
+	}
+	e.Blocklist(ctx, q.ItemID, q.Title, q.GUID, q.IndexerID, reason)
+	e.history(ctx, "failed", q.ItemID, q.EpisodeIDs, q.IndexerID, q.ClientID, q.Title, q.GUID, q.Size, 0, map[string]any{"reason": reason})
+	if removeFromClient && q.ClientID > 0 {
+		e.removeFromClient(ctx, q, true)
+	}
+	e.Log.Warn("download failed", "release", q.Title, "reason", reason)
+	e.Hub.Publish(events.TopicQueue, map[string]any{"op": "failed", "id": q.ID, "item": q.ItemID})
+	e.Hub.Notify("failure", "Download failed", q.Title+": "+reason, map[string]any{"item": q.ItemID})
+	if q.ItemID == 0 {
+		return
+	}
+	_ = e.Library.RecomputeStatus(ctx, q.ItemID)
+	// Count failures for this item across its recent attempts.
+	var fails int
+	_ = e.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM grab_history WHERE media_item_id = ? AND event = 'failed' AND created_at > ?`, q.ItemID, now-48*3600).Scan(&fails)
+	if fails > cfg.MaxRetries {
+		e.Log.Info("retry budget spent; leaving it to the scheduled search", "item", q.ItemID)
+		return
+	}
+	go func() {
+		rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Minute)
+		defer cancel()
+		if _, err := e.SearchItem(rctx, q.ItemID, false); err != nil && !errors.Is(err, ErrNoIndexers) {
+			e.Log.Warn("replacement search failed", "item", q.ItemID, "err", err)
+		}
+	}()
+}
+
+// removeFromClient takes a download out of its client. Clients that cannot
+// delete data themselves have it removed through the mapped local path.
+func (e *Engine) removeFromClient(ctx context.Context, q queueRow, deleteData bool) {
+	cl, cr, err := e.ClientByID(ctx, q.ClientID)
+	if err != nil {
+		return
+	}
+	localPath := ""
+	if lv, ok := cl.(interface{ LeavesData() bool }); ok && lv.LeavesData() && deleteData {
+		rctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+		if items, err := cl.Items(rctx); err == nil {
+			for _, it := range items {
+				if strings.EqualFold(it.ID, q.ClientItemID) {
+					localPath = download.MapPath(it.OutputPath, cr.Mappings)
+				}
+			}
+		}
+		cancel()
+	}
+	rctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	if err := cl.Remove(rctx, q.ClientItemID, deleteData); err != nil {
+		e.Log.Warn("could not remove the download from its client", "client", cr.Name, "err", err)
+		return
+	}
+	if localPath != "" && safeToDelete(localPath) {
+		_ = os.RemoveAll(localPath)
+	}
+}
+
+// safeToDelete refuses anything that is not clearly a single download.
+func safeToDelete(p string) bool {
+	clean := filepath.Clean(p)
+	if !filepath.IsAbs(clean) || strings.Count(clean, string(filepath.Separator)) < 3 {
+		return false
+	}
+	_, err := os.Lstat(clean)
+	return err == nil
+}
+
+// Blocklist records a release so it is never grabbed again for this item.
+func (e *Engine) Blocklist(ctx context.Context, itemID int64, title, guid string, indexerID int64, reason string) {
+	var item any
+	if itemID > 0 {
+		item = itemID
+	}
+	var n int
+	_ = e.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM blocklist WHERE media_item_id IS ? AND release_title = ?`, item, title).Scan(&n)
+	if n > 0 {
+		return
+	}
+	_, _ = e.DB.ExecContext(ctx, `INSERT INTO blocklist (media_item_id, release_title, guid, indexer_id, reason, created_at) VALUES (?, ?, ?, ?, ?, ?)`, item, title, guid, indexerID, reason, db.Now())
+}
+
+// RemoveQueueItem takes a download out of the queue. blocklist also bars
+// the release and searches for another.
+func (e *Engine) RemoveQueueItem(ctx context.Context, id int64, deleteData, blocklist bool) error {
+	rows, err := e.queueRows(ctx, `id = ?`, id)
+	if err != nil {
+		return err
+	}
+	if len(rows) == 0 {
+		return errors.New("that download is no longer in the queue")
+	}
+	q := rows[0]
+	if blocklist && q.Status != "failed" && q.Status != "imported" {
+		e.failQueue(ctx, q, "removed and blocklisted by hand", true, e.Config(ctx))
+		return nil
+	}
+	if q.ClientID > 0 && q.Status != "imported" {
+		e.removeFromClient(ctx, q, deleteData)
+	}
+	if _, err := e.DB.ExecContext(ctx, `DELETE FROM queue_items WHERE id = ?`, id); err != nil {
+		return err
+	}
+	if q.ItemID > 0 {
+		_ = e.Library.RecomputeStatus(ctx, q.ItemID)
+	}
+	e.Hub.Publish(events.TopicQueue, map[string]any{"op": "removed", "id": id, "item": q.ItemID})
+	return nil
+}
+
+// FailImport lets the importer report a bad download (a fake, a sample, the
+// wrong thing): it is blocklisted and replaced like any other failure.
+func (e *Engine) FailImport(ctx context.Context, queueID int64, reason string, deleteData bool) {
+	rows, err := e.queueRows(ctx, `id = ?`, queueID)
+	if err != nil || len(rows) == 0 {
+		return
+	}
+	e.failQueue(ctx, rows[0], reason, deleteData, e.Config(ctx))
+}
+
+// Imported lets the importer close a queue row.
+func (e *Engine) Imported(ctx context.Context, queueID int64) {
+	rows, err := e.queueRows(ctx, `id = ?`, queueID)
+	if err != nil || len(rows) == 0 {
+		return
+	}
+	q := rows[0]
+	_, _ = e.DB.ExecContext(ctx, `UPDATE queue_items SET status = 'imported', error = '', quarantine_reason = '', updated_at = ? WHERE id = ?`, db.Now(), queueID)
+	if e.Config(ctx).RemoveCompleted && q.ClientID > 0 {
+		e.removeFromClient(ctx, q, true)
+	}
+	e.Hub.Publish(events.TopicQueue, map[string]any{"op": "imported", "id": queueID, "item": q.ItemID})
+}
+
+// PruneQueue clears finished rows after a while so the queue stays readable.
+func (e *Engine) PruneQueue(ctx context.Context) error {
+	cut := e.Now().Add(-7 * 24 * time.Hour).Unix()
+	_, err := e.DB.ExecContext(ctx, `DELETE FROM queue_items WHERE (status = 'imported' AND updated_at < ?) OR (status = 'failed' AND updated_at < ?)`, e.Now().Add(-24*time.Hour).Unix(), cut)
+	return err
+}
+
+// ---- RSS
+
+// rssDue reports whether an indexer's feed should be read now.
+func rssDue(ir IndexerRow, now time.Time) bool {
+	if ir.LastRSSAt == 0 {
+		return true
+	}
+	last := time.Unix(ir.LastRSSAt, 0)
+	if ir.Cron != "" {
+		if c, err := sched.ParseCron(ir.Cron); err == nil {
+			next := c.Next(last)
+			return !next.IsZero() && !next.After(now)
+		}
+	}
+	every := ir.RSSMinutes
+	if every < 5 {
+		every = 5
+	}
+	return now.Sub(last) >= time.Duration(every)*time.Minute
+}
+
+// RSSSync reads the latest releases from every indexer that is due and grabs
+// anything the library wants.
+func (e *Engine) RSSSync(ctx context.Context) error {
+	idx, err := e.loadIndexers(ctx, "rss")
+	if err != nil {
+		return err
+	}
+	now := e.Now()
+	var fresh []indexer.Result
+	for _, ir := range idx {
+		if !rssDue(ir, now) {
+			continue
+		}
+		res, err := e.query(ctx, ir, indexer.Query{Limit: 100})
+		if err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			continue
+		}
+		// Results arrive newest first: stop at the one seen last time.
+		newest := ""
+		for i, r := range res {
+			if i == 0 {
+				newest = r.GUID
+			}
+			if ir.LastRSSGUID != "" && r.GUID == ir.LastRSSGUID {
+				break
+			}
+			fresh = append(fresh, r)
+		}
+		if newest == "" {
+			newest = ir.LastRSSGUID
+		}
+		_, _ = e.DB.ExecContext(ctx, `UPDATE indexers SET last_rss_at = ?, last_rss_guid = ? WHERE id = ?`, now.Unix(), newest, ir.ID)
+	}
+	if len(fresh) == 0 {
+		return nil
+	}
+	return e.matchFeed(ctx, fresh)
+}
+
+// matchFeed files feed releases under the library items they belong to and
+// grabs the best wanted one for each.
+func (e *Engine) matchFeed(ctx context.Context, results []indexer.Result) error {
+	rows, err := e.DB.Rows(ctx, `SELECT id, media_type, title, original_title, aliases_json, year FROM media_items WHERE monitored = 1 AND media_type IN ('movie','tv')`)
+	if err != nil || len(rows) == 0 {
+		return err
+	}
+	type key struct{ mediaType, title string }
+	lookup := map[key][]int64{}
+	for _, r := range rows {
+		it := item{Title: str(r["title"]), Original: str(r["original_title"])}
+		names := []string{it.Title, it.Original}
+		var aliases []string
+		if a := str(r["aliases_json"]); a != "" {
+			_ = jsonUnmarshal(a, &aliases)
+		}
+		names = append(names, aliases...)
+		year := int(num(r["year"]))
+		seen := map[string]bool{}
+		for _, n := range names {
+			for _, variant := range []string{n, fmt.Sprintf("%s %d", n, year)} {
+				norm := release.NormaliseTitle(variant)
+				if n == "" || norm == "" || seen[norm] {
+					continue
+				}
+				seen[norm] = true
+				k := key{str(r["media_type"]), norm}
+				lookup[k] = append(lookup[k], num(r["id"]))
+			}
+		}
+	}
+	perItem := map[int64][]indexer.Result{}
+	for _, r := range results {
+		rel := release.Parse(r.Title)
+		mt := "movie"
+		if rel.IsTV() {
+			mt = "tv"
+		}
+		for _, id := range lookup[key{mt, release.NormaliseTitle(rel.Title)}] {
+			perItem[id] = append(perItem[id], r)
+		}
+	}
+	cfg := e.Config(ctx)
+	for id, list := range perItem {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if err := e.grabFromFeed(ctx, id, list, cfg); err != nil {
+			e.Log.Warn("feed grab failed", "item", id, "err", err)
+		}
+	}
+	return nil
+}
+
+func (e *Engine) grabFromFeed(ctx context.Context, itemID int64, results []indexer.Result, cfg Config) error {
+	unlock := e.lockItem(itemID)
+	defer unlock()
+	it, err := e.loadItem(ctx, itemID)
+	if err != nil {
+		return err
+	}
+	p, err := e.preset(ctx, it)
+	if err != nil {
+		return err
+	}
+	out := &Outcome{}
+	if it.MediaType == "movie" {
+		var active int
+		_ = e.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM queue_items WHERE media_item_id = ? AND status IN ('queued','downloading','completed','importing','stalled')`, itemID).Scan(&active)
+		if active > 0 {
+			return nil
+		}
+		cands, err := e.evaluate(ctx, it, p, nil, nil, results, cfg)
+		if err != nil {
+			return err
+		}
+		_, err = e.grabBest(ctx, itemID, cands, out)
+		return err
+	}
+	eps, err := e.loadEpisodes(ctx, itemID)
+	if err != nil {
+		return err
+	}
+	want := map[int64]bool{}
+	for _, ep := range eps {
+		if !ep.Monitored || ep.InQueue {
+			continue
+		}
+		if ep.Tier == nil || (p.UpgradeEnabled && !p.CutoffMet(*ep.Tier)) {
+			want[ep.ID] = true
+		}
+	}
+	if len(want) == 0 {
+		return nil
+	}
+	cands, err := e.evaluate(ctx, it, p, eps, want, results, cfg)
+	if err != nil {
+		return err
+	}
+	// Grab greedily, best first, never covering an episode twice.
+	taken := map[int64]bool{}
+	for _, c := range cands {
+		if !c.Decision.Accepted {
+			break
+		}
+		clash, useful := false, false
+		for _, id := range c.EpisodeIDs {
+			clash = clash || taken[id]
+			useful = useful || want[id]
+		}
+		if clash || !useful {
+			continue
+		}
+		if ok, err := e.grabBest(ctx, itemID, []Candidate{c}, out); err != nil {
+			return err
+		} else if ok {
+			for _, id := range c.EpisodeIDs {
+				taken[id] = true
+			}
+		}
+	}
+	return nil
+}
+
+// ---- scheduled searching
+
+// SearchWanted searches a batch of missing titles that have not been
+// searched recently, oldest search first.
+func (e *Engine) SearchWanted(ctx context.Context, limit int) error {
+	var n int
+	if err := e.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM indexers WHERE enabled = 1 AND search_enabled = 1`).Scan(&n); err != nil || n == 0 {
+		return err
+	}
+	cfg := e.Config(ctx)
+	cut := e.Now().Add(-time.Duration(cfg.SearchIntervalHours) * time.Hour).Unix()
+	rows, err := e.DB.QueryContext(ctx, `SELECT id FROM media_items WHERE monitored = 1 AND media_type IN ('movie','tv') AND status IN ('wanted','partial') AND (last_search_at IS NULL OR last_search_at < ?) ORDER BY COALESCE(last_search_at, 0), id LIMIT ?`, cut, limit)
+	if err != nil {
+		return err
+	}
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err == nil {
+			ids = append(ids, id)
+		}
+	}
+	rows.Close()
+	for _, id := range ids {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if _, err := e.SearchItem(ctx, id, false); err != nil {
+			if errors.Is(err, ErrNoIndexers) {
+				return nil
+			}
+			e.Log.Warn("scheduled search failed", "item", id, "err", err)
+		}
+	}
+	return nil
+}
+
+// OnAdded is the library hook: search a title as soon as it is added.
+func (e *Engine) OnAdded(itemID int64) {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
+	defer cancel()
+	if _, err := e.SearchItem(ctx, itemID, false); err != nil && !errors.Is(err, ErrNoIndexers) {
+		e.Log.Warn("search on add failed", "item", itemID, "err", err)
+	}
+}
+
+func jsonUnmarshal(s string, v any) error { return json.Unmarshal([]byte(s), v) }

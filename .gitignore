@@ -1,0 +1,14 @@
+bin/
+data/
+web/node_modules/
+web/dist/*
+!web/dist/placeholder.txt
+web/test-results/
+web/playwright-report/
+.claude/settings*.json
+.env
+*.db
+*.db-wal
+*.db-shm
+web/e2e/.auth/
+/dist/

@@ -1,0 +1,1 @@
+This file keeps web/dist in the repository so the Go build has something to embed before the web app is built.

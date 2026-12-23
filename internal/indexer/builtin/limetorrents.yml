@@ -1,0 +1,57 @@
+id: limetorrents
+name: LimeTorrents
+description: A large general public index for films and series.
+language: en-GB
+type: public
+links:
+  - https://www.limetorrents.fun/
+  - https://www.limetorrents.lol/
+caps:
+  categorymappings:
+    - {id: "Movies", cat: Movies, desc: "Movies"}
+    - {id: "TV shows", cat: TV, desc: "TV shows"}
+  modes:
+    search: [q]
+    tv-search: [q, season, ep]
+    movie-search: [q]
+search:
+  paths:
+    - path: "{{ if .Keywords }}search/movies/{{ re_replace .Keywords \"[^A-Za-z0-9]+\" \"-\" }}/seeds/1/{{ else }}browse-torrents/Movies/{{ end }}"
+      categories: ["Movies"]
+    - path: "{{ if .Keywords }}search/tv/{{ re_replace .Keywords \"[^A-Za-z0-9]+\" \"-\" }}/seeds/1/{{ else }}browse-torrents/TV-shows/{{ end }}"
+      categories: ["TV shows"]
+  rows:
+    selector: table.table2 tr:has(div.tt-name)
+  fields:
+    title:
+      selector: div.tt-name a:nth-of-type(2)
+    details:
+      selector: div.tt-name a:nth-of-type(2)
+      attribute: href
+    infohash:
+      selector: div.tt-name a:nth-of-type(1)
+      attribute: href
+      filters:
+        - name: regexp
+          args: "([A-Fa-f0-9]{40})"
+    category:
+      selector: td:nth-child(2)
+      filters:
+        - name: regexp
+          args: "in (.+?)\\.?$"
+    date:
+      selector: td:nth-child(2)
+      optional: true
+      filters:
+        - name: regexp
+          args: "^(.+?) - "
+        - name: replace
+          args: ["+", ""]
+        - name: append
+          args: " ago"
+    size:
+      selector: td:nth-child(3)
+    seeders:
+      selector: td.tdseed
+    leechers:
+      selector: td.tdleech

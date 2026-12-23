@@ -1,0 +1,136 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # Gates 1 to 7: parser fixtures, size-cap maths, indexer mock servers,
+  # download client contracts, import and recovery, remote storage, and
+  # auth, RBAC, rate limits, SSRF and proxy spoofing. They are all Go tests.
+  go:
+    name: Go tests (gates 1-7)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Install ffmpeg
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+      - name: Formatting
+        run: test -z "$(gofmt -l cmd internal web/embed.go)" || { gofmt -l cmd internal web/embed.go; exit 1; }
+      - name: Vet
+        run: go vet ./...
+      - name: Vet (32-bit ARM)
+        run: GOOS=linux GOARCH=arm go vet ./...
+      - name: Gate 1 - release title parser fixtures
+        run: go test -count=1 ./internal/release/
+      - name: Gate 2 - GB per hour cap and runtime maths
+        run: go test -count=1 ./internal/scoring/
+      - name: Gate 3 - Cardigann, Torznab and Newznab mock servers
+        run: go test -count=1 ./internal/indexer/
+      - name: Gate 4 - download client contracts
+        run: go test -count=1 ./internal/download/
+      - name: Gate 5 - hardlink, move, samples, quarantine, stall recovery, trash
+        run: go test -count=1 ./internal/importer/ ./internal/engine/ ./internal/storage/ -run 'Import|Hardlink|Link|Move|Sample|Fake|Trash|Stall|Pending|Classify|SeasonPack|Recovers'
+      - name: Gate 6 - remote storage range reads, uploads and encryption
+        run: go test -count=1 ./internal/storage/ ./internal/player/
+      - name: Gate 7 - auth, RBAC, rate limits, SSRF and proxy spoofing
+        run: go test -count=1 ./internal/auth/ ./internal/netguard/ ./internal/secrets/ ./internal/api/
+      - name: Everything, with the race detector
+        run: go test -count=1 -race ./...
+
+  web:
+    name: Web build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+        working-directory: web
+      - run: npm run build
+        working-directory: web
+      - uses: actions/upload-artifact@v4
+        with:
+          name: web-dist
+          path: web/dist
+          retention-days: 3
+
+  # Gate 8: Liquid Glass on WebGL2, Reduced Glass, and the CSS fallback when
+  # the browser has no WebGL2 at all.
+  e2e:
+    name: Browser tests (gate 8)
+    runs-on: ubuntu-latest
+    needs: web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - uses: actions/download-artifact@v4
+        with:
+          name: web-dist
+          path: web/dist
+      - name: Build the binary
+        run: make build
+      - run: npm ci
+        working-directory: web
+      - run: npx playwright install --with-deps chromium
+        working-directory: web
+      - run: npx playwright test
+        working-directory: web
+        env:
+          CI: "1"
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: playwright-report
+          path: |
+            web/playwright-report
+            web/test-results
+          retention-days: 7
+
+  build:
+    name: Cross-compile and image
+    runs-on: ubuntu-latest
+    needs: web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/download-artifact@v4
+        with:
+          name: web-dist
+          path: web/dist
+      - name: Every platform compiles
+        run: make dist
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - name: Multi-architecture image builds
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: deploy/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: false
+          cache-from: type=gha
+          cache-to: type=gha,mode=max

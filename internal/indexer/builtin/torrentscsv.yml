@@ -1,0 +1,43 @@
+id: torrentscsv
+name: Torrents-CSV
+description: An open, community-kept database of torrents found on the DHT network.
+language: en-GB
+type: public
+links:
+  - https://torrents-csv.com/
+caps:
+  categories:
+    movies: Movies
+    tv: TV
+  modes:
+    search: [q]
+    tv-search: [q, season, ep]
+    movie-search: [q]
+search:
+  paths:
+    - path: service/search
+      response:
+        type: json
+        noResultsMessage: "bad request"
+  inputs:
+    # The service refuses an empty search, so the latest-releases check asks
+    # for a common term instead.
+    q: "{{ if .Keywords }}{{ .Keywords }}{{ else }}1080p{{ end }}"
+    size: "100"
+  rows:
+    selector: torrents
+  fields:
+    title:
+      selector: name
+    infohash:
+      selector: infohash
+    details:
+      text: "https://torrents-csv.com/search?q={{ .Result.infohash }}"
+    size:
+      selector: size_bytes
+    seeders:
+      selector: seeders
+    leechers:
+      selector: leechers
+    date:
+      selector: created_unix

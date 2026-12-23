@@ -1,0 +1,81 @@
+name: Release
+
+# Runs when a version tag (v1.2.3) is pushed: publishes the multi-architecture
+# image to GitHub's registry and attaches binaries and packages to a release.
+on:
+  push:
+    tags: ["v*.*.*"]
+
+permissions:
+  contents: write
+  packages: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Tests
+        run: |
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+          make web
+          go vet ./...
+          go test -count=1 ./...
+      - name: Binaries
+        run: make dist VERSION=${GITHUB_REF_NAME}
+      - name: Packages
+        run: |
+          go install github.com/goreleaser/nfpm/v2/cmd/nfpm@latest
+          make package VERSION=${GITHUB_REF_NAME} ARCH=amd64
+          make package VERSION=${GITHUB_REF_NAME} ARCH=arm64
+      - name: Archives
+        run: |
+          cd dist
+          for d in */; do
+            d=${d%/}
+            cp ../README.md ../LICENSE "$d"/ 2>/dev/null || true
+            case "$d" in
+              linux-*) cp ../deploy/systemd/marrow.service ../deploy/systemd/marrow.env "$d"/ ;;
+              darwin-*) cp ../deploy/launchd/*.plist "$d"/ ;;
+            esac
+            if [ "${d%%-*}" = windows ]; then zip -qr "marrow-${GITHUB_REF_NAME}-$d.zip" "$d"; else tar -czf "marrow-${GITHUB_REF_NAME}-$d.tar.gz" "$d"; fi
+          done
+          sha256sum *.tar.gz *.zip *.deb *.rpm *.apk > SHA256SUMS
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/${{ github.repository }}
+          tags: |
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=raw,value=latest
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: deploy/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          build-args: VERSION=${{ github.ref_name }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "${GITHUB_REF_NAME}" --generate-notes dist/*.tar.gz dist/*.zip dist/*.deb dist/*.rpm dist/*.apk dist/SHA256SUMS

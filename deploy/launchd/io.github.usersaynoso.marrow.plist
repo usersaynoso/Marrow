@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Runs Marrow at login on macOS.
+
+    cp marrow marrowctl /usr/local/bin/
+    cp io.github.usersaynoso.marrow.plist ~/Library/LaunchAgents/
+    launchctl load ~/Library/LaunchAgents/io.github.usersaynoso.marrow.plist
+
+  Replace YOU below with your short user name first.
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>io.github.usersaynoso.marrow</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/usr/local/bin/marrow</string>
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>MARROW_DATA_DIR</key>
+    <string>/Users/YOU/Library/Application Support/Marrow</string>
+    <key>MARROW_ADDR</key>
+    <string>:7373</string>
+    <key>PATH</key>
+    <string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin</string>
+  </dict>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <dict>
+    <key>SuccessfulExit</key>
+    <false/>
+  </dict>
+  <key>ProcessType</key>
+  <string>Background</string>
+  <key>StandardOutPath</key>
+  <string>/Users/YOU/Library/Logs/Marrow.log</string>
+  <key>StandardErrorPath</key>
+  <string>/Users/YOU/Library/Logs/Marrow.log</string>
+</dict>
+</plist>

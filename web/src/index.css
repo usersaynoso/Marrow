@@ -1,0 +1,223 @@
+@import 'tailwindcss';
+
+@custom-variant dark (&:where(.dark, .dark *));
+@custom-variant flat (&:where([data-glass='flat'], [data-glass='flat'] *));
+
+/* Design tokens. Light is the airy blue-white of the logo; dark is deep slate. */
+:root {
+  --canvas: #edf2f8;
+  --surface: #ffffff;
+  --raised: #f4f7fb;
+  --ink: #0d1826;
+  --muted: #5a6a80;
+  --line: rgb(13 30 60 / 0.1);
+  --accent: #1f7ae0;
+  --accent-ink: #ffffff;
+  --good: #14804a;
+  --warn: #a15c00;
+  --bad: #c2281d;
+  --glow-a: rgb(120 190 255 / 0.55);
+  --glow-b: rgb(255 226 170 / 0.5);
+  --glow-c: rgb(190 215 255 / 0.6);
+  color-scheme: light;
+}
+
+.dark {
+  --canvas: #090e16;
+  --surface: #111925;
+  --raised: #172231;
+  --ink: #e8eef7;
+  --muted: #8b9bb2;
+  --line: rgb(255 255 255 / 0.09);
+  --accent: #58a8ff;
+  --accent-ink: #06121f;
+  --good: #4ad18a;
+  --warn: #f0b34a;
+  --bad: #ff7a6e;
+  --glow-a: rgb(40 110 220 / 0.38);
+  --glow-b: rgb(190 140 60 / 0.16);
+  --glow-c: rgb(70 90 190 / 0.3);
+  color-scheme: dark;
+}
+
+@theme inline {
+  --color-canvas: var(--canvas);
+  --color-surface: var(--surface);
+  --color-raised: var(--raised);
+  --color-ink: var(--ink);
+  --color-muted: var(--muted);
+  --color-line: var(--line);
+  --color-accent: var(--accent);
+  --color-accent-ink: var(--accent-ink);
+  --color-good: var(--good);
+  --color-warn: var(--warn);
+  --color-bad: var(--bad);
+  --font-sans: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--canvas);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+/* The backdrop gives the glass something to bend. Flat mode drops it. */
+.backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background:
+    radial-gradient(60vmax 45vmax at 8% -5%, var(--glow-a), transparent 60%),
+    radial-gradient(50vmax 40vmax at 100% 8%, var(--glow-b), transparent 62%),
+    radial-gradient(55vmax 50vmax at 60% 110%, var(--glow-c), transparent 60%),
+    var(--canvas);
+}
+
+[data-glass='flat'] .backdrop {
+  background: var(--canvas);
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+::selection {
+  background: color-mix(in srgb, var(--accent) 30%, transparent);
+}
+
+* {
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--muted) 45%, transparent) transparent;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.985);
+  }
+}
+
+@keyframes slide-in {
+  from {
+    transform: translateX(100%);
+  }
+}
+
+@keyframes fade {
+  from {
+    opacity: 0;
+  }
+}
+
+.anim-rise {
+  animation: rise 0.22s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+.anim-slide {
+  animation: slide-in 0.26s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+.anim-fade {
+  animation: fade 0.18s ease-out both;
+}
+
+/* Crisp surfaces: tables, candidate lists and logs never use glass. */
+.crisp {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+}
+
+table.data {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+table.data th {
+  text-align: left;
+  font-weight: 600;
+  color: var(--muted);
+  font-size: 11.5px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--line);
+  position: sticky;
+  top: 0;
+  background: var(--surface);
+  white-space: nowrap;
+}
+
+table.data td {
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--line);
+  vertical-align: middle;
+}
+
+table.data tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+table.data tbody tr:hover {
+  background: var(--raised);
+}
+
+/* A column that stays in sight when the table scrolls sideways. */
+table.data th.pinned-end,
+table.data td.pinned-end {
+  position: sticky;
+  right: 0;
+  z-index: 1;
+  background: var(--surface);
+  box-shadow: -12px 0 12px -12px rgb(0 0 0 / 0.35);
+}
+
+table.data th.pinned-end {
+  z-index: 2;
+}
+
+table.data tbody tr:hover td.pinned-end {
+  background: var(--raised);
+}
+
+/* Anything that can be clicked says so with the cursor. */
+@layer base {
+  button:not(:disabled),
+  [role='button']:not([aria-disabled='true']),
+  [role='switch']:not(:disabled),
+  [role='radio']:not(:disabled),
+  [role='tab'],
+  [role='menuitem'],
+  [role='option'],
+  summary,
+  select:not(:disabled),
+  label[for],
+  input[type='checkbox']:not(:disabled),
+  input[type='radio']:not(:disabled) {
+    cursor: pointer;
+  }
+}

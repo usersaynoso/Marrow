@@ -1,0 +1,39 @@
+# Marrow with Docker Compose.
+#
+#   docker compose -f deploy/docker-compose.yml up -d
+#
+# Then open http://<this machine>:7373 and follow the first-run wizard.
+services:
+  marrow:
+    image: ghcr.io/usersaynoso/marrow:latest
+    # To build from this checkout instead of pulling:
+    # build:
+    #   context: ..
+    #   dockerfile: deploy/Dockerfile
+    container_name: marrow
+    restart: unless-stopped
+    # Run as the user that owns your media, so imported files get the right owner.
+    user: "${PUID:-1000}:${PGID:-1000}"
+    ports:
+      - "7373:7373"
+    environment:
+      TZ: ${TZ:-Europe/London}
+      # The first-run wizard only answers from the same machine. Opening it
+      # from another computer needs a token: set one here, use it once in the
+      # wizard, then remove this line.
+      # MARROW_SETUP_TOKEN: choose-something-long
+      # Set this when Marrow is reached through a domain (single sign-on and
+      # calendar links use it).
+      # MARROW_BASE_URL: https://marrow.example.com
+    volumes:
+      # Database, encryption key, backups and caches. Keep this safe.
+      - ./config:/config
+      # Your library and your download client's folder. Mount both under one
+      # parent so finished downloads can be hardlinked instead of copied:
+      # they must be on the same filesystem AND the same mount.
+      - /path/to/data:/data
+    # Marrow needs no extra privileges.
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true

@@ -1,0 +1,75 @@
+// Notifications. Liquid mode uses GlassToaster; flat mode a small CSS toaster
+// fed by the same notify() calls.
+
+import { CheckCircle2, Info, TriangleAlert, X } from 'lucide-react'
+import { useSyncExternalStore } from 'react'
+
+import { GlassToaster, toast as glassToast } from '@/components/liquid-glass/glass-toast'
+import { useTheme } from '@/lib/theme'
+
+type Kind = 'success' | 'error' | 'info'
+type Item = { id: number; kind: Kind; title: string; description?: string }
+
+let items: Item[] = []
+let seq = 0
+const listeners = new Set<() => void>()
+const emit = () => listeners.forEach((l) => l())
+
+function dismiss(id: number) {
+  items = items.filter((i) => i.id !== id)
+  emit()
+}
+
+function push(kind: Kind, title: string, description?: string) {
+  if (document.documentElement.dataset.glass !== 'flat') {
+    glassToast[kind](title, description ? { description } : undefined)
+    return
+  }
+  const id = ++seq
+  items = [...items, { id, kind, title, description }].slice(-4)
+  emit()
+  setTimeout(() => dismiss(id), kind === 'error' ? 8000 : 5000)
+}
+
+export const notify = {
+  success: (title: string, description?: string) => push('success', title, description),
+  error: (title: string, description?: string) => push('error', title, description),
+  info: (title: string, description?: string) => push('info', title, description),
+}
+
+const icons = { success: CheckCircle2, error: TriangleAlert, info: Info }
+const tone = { success: 'text-good', error: 'text-bad', info: 'text-accent' }
+
+function FlatToaster() {
+  const list = useSyncExternalStore(
+    (cb) => {
+      listeners.add(cb)
+      return () => listeners.delete(cb)
+    },
+    () => items,
+  )
+  return (
+    <div role="region" aria-label="Notifications" aria-live="polite" className="pointer-events-none fixed top-4 right-4 z-[60] flex w-[min(22rem,calc(100vw-2rem))] flex-col gap-2">
+      {list.map((t) => {
+        const Icon = icons[t.kind]
+        return (
+          <div key={t.id} className="anim-rise pointer-events-auto flex items-start gap-3 rounded-2xl border border-line bg-surface p-3.5 shadow-lg">
+            <Icon className={`mt-0.5 size-4.5 shrink-0 ${tone[t.kind]}`} />
+            <div className="min-w-0 flex-1">
+              <p className="text-sm font-semibold">{t.title}</p>
+              {t.description && <p className="mt-0.5 text-[13px] text-muted">{t.description}</p>}
+            </div>
+            <button type="button" aria-label="Dismiss" onClick={() => dismiss(t.id)} className="text-muted hover:text-ink">
+              <X className="size-4" />
+            </button>
+          </div>
+        )
+      })}
+    </div>
+  )
+}
+
+export function Toaster() {
+  const { flat, reducedMotion } = useTheme()
+  return flat ? <FlatToaster /> : <GlassToaster gather={false} aria-label="Notifications" />
+}

@@ -1,0 +1,67 @@
+id: yts
+name: YTS
+description: Films only, in small well-encoded files.
+language: en-GB
+type: public
+links:
+  - https://movies-api.accel.li/
+  - https://yts.bz/
+caps:
+  categories:
+    movies: Movies
+  modes:
+    search: [q]
+    movie-search: [q, imdbid]
+search:
+  paths:
+    - path: api/v2/list_movies.json
+      categories: [movies]
+      response:
+        type: json
+  inputs:
+    query_term: "{{ if .Query.IMDBID }}{{ .Query.IMDBID }}{{ else }}{{ .Keywords }}{{ end }}"
+    limit: "50"
+    sort_by: date_added
+  rows:
+    selector: data.movies
+    attribute: torrents
+    missingAttributeEqualsNoResults: true
+  fields:
+    _title:
+      selector: ..title
+    _year:
+      selector: ..year
+    _quality:
+      selector: quality
+    _type:
+      selector: type
+      filters:
+        - name: replace
+          args: ["bluray", "BluRay"]
+        - name: replace
+          args: ["web", "WEB-DL"]
+    _codec:
+      selector: video_codec
+      optional: true
+    title:
+      text: "{{ .Result._title }} {{ .Result._year }} {{ .Result._quality }} {{ .Result._type }} {{ .Result._codec }}-YTS"
+    category:
+      text: movies
+    infohash:
+      selector: hash
+    _page:
+      selector: ..url
+    # One film has several files: the hash keeps each one distinct.
+    details:
+      text: "{{ .Result._page }}#{{ .Result.infohash }}"
+    size:
+      selector: size_bytes
+    seeders:
+      selector: seeds
+    leechers:
+      selector: peers
+    date:
+      selector: date_uploaded_unix
+    imdbid:
+      selector: ..imdb_code
+      optional: true

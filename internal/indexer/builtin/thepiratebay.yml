@@ -1,0 +1,54 @@
+id: thepiratebay
+name: The Pirate Bay
+description: The best known public index. Films, series and most other things.
+language: en-GB
+type: public
+links:
+  - https://apibay.org/
+caps:
+  categorymappings:
+    - {id: "201", cat: Movies, desc: "Movies"}
+    - {id: "202", cat: Movies/DVD, desc: "Movies DVDR"}
+    - {id: "207", cat: Movies/HD, desc: "HD Movies"}
+    - {id: "209", cat: Movies/3D, desc: "3D"}
+    - {id: "211", cat: Movies/UHD, desc: "UHD/4K Movies"}
+    - {id: "205", cat: TV, desc: "TV Shows"}
+    - {id: "208", cat: TV/HD, desc: "HD TV Shows"}
+    - {id: "212", cat: TV/UHD, desc: "UHD/4K TV Shows"}
+  modes:
+    search: [q]
+    tv-search: [q, season, ep]
+    movie-search: [q]
+search:
+  paths:
+    - path: "{{ if .Keywords }}q.php{{ else }}precompiled/data_top100_recent.json{{ end }}"
+      response:
+        type: json
+        noResultsMessage: "No results returned"
+  inputs:
+    q: "{{ .Keywords }}"
+    cat: "{{ if .Keywords }}{{ join .Categories \",\" }}{{ end }}"
+  rows:
+    selector: $
+  fields:
+    _id:
+      selector: id
+    title:
+      selector: name
+    category:
+      selector: category
+    infohash:
+      selector: info_hash
+    details:
+      text: "https://thepiratebay.org/description.php?id={{ .Result._id }}"
+    size:
+      selector: size
+    seeders:
+      selector: seeders
+    leechers:
+      selector: leechers
+    date:
+      selector: added
+    imdbid:
+      selector: imdb
+      optional: true

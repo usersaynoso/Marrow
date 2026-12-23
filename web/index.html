@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en-GB">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="color-scheme" content="light dark" />
+    <title>Marrow</title>
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <script>
+      // Anti-flash: apply the stored theme and glass mode before first paint.
+      ;(function () {
+        try {
+          var mode = localStorage.getItem('marrow.theme') || 'auto'
+          var dark = mode === 'dark' || (mode !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches)
+          var el = document.documentElement
+          el.dataset.theme = dark ? 'dark' : 'light'
+          el.dataset.themeMode = mode
+          el.classList.toggle('dark', dark)
+          el.dataset.glass = localStorage.getItem('marrow.reducedGlass') === '1' ? 'flat' : 'liquid'
+        } catch (e) {}
+      })()
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

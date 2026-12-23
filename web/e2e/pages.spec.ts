@@ -1,0 +1,100 @@
+import { expect, test } from '@playwright/test'
+
+import { pages, watch } from './shared'
+
+test('every page opens in glass mode without errors', async ({ page }) => {
+  // Headless Chromium draws WebGL in software, which is slow across twenty pages.
+  test.setTimeout(240_000)
+  const problems = watch(page)
+  for (const [path, heading] of pages) {
+    await page.goto(path)
+    await expect(page.getByRole('heading', { level: 1, name: heading }), path).toBeVisible()
+    await expect(page.getByText('Page not found'), path).toHaveCount(0)
+  }
+  // No metadata key is set in a fresh install: those refusals are expected.
+  expect(problems.filter((p) => !p.includes('412'))).toEqual([])
+})
+
+test('the main flows of a fresh install', async ({ page }) => {
+  // A backup can be made and shows in the list.
+  await page.goto('/settings/backups')
+  await page.getByRole('button', { name: 'Back up now' }).click()
+  await expect(page.getByText('Made by hand')).toBeVisible()
+
+  // Health reports on the install.
+  await page.goto('/settings/health')
+  await expect(page.getByText('Database', { exact: true })).toBeVisible()
+  await expect(page.getByText(/sound, schema/)).toBeVisible()
+
+  // The calendar moves between months.
+  await page.goto('/calendar')
+  const title = page.locator('h2[aria-live]')
+  const first = await title.textContent()
+  await page.getByRole('button', { name: 'Next month' }).click()
+  await expect(title).not.toHaveText(first ?? '')
+  await page.getByRole('button', { name: 'Today' }).click()
+  await expect(title).toHaveText(first ?? '')
+
+  // An unknown address says so.
+  await page.goto('/no-such-page')
+  await expect(page.getByText('Page not found')).toBeVisible()
+})
+
+test('a settings section opens at its top, with the list still in view', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 520 })
+  await page.goto('/settings/account')
+  const main = page.locator('#main')
+  await main.evaluate((el) => el.scrollTo(0, el.scrollHeight))
+  expect(await main.evaluate((el) => el.scrollTop)).toBeGreaterThan(0)
+
+  // The list of sections stays on screen however far the page has scrolled.
+  const about = page.getByRole('link', { name: 'About' })
+  await about.scrollIntoViewIfNeeded()
+  await about.click()
+  await expect(page.getByRole('heading', { level: 1, name: 'About' })).toBeInViewport()
+  await expect(about).toBeInViewport()
+})
+
+test('changing a password needs it typed twice, and says so while typing', async ({ page }) => {
+  await page.goto('/settings/account')
+  const change = page.getByRole('button', { name: 'Change password' })
+  await expect(change).toBeDisabled()
+  await page.getByLabel('New password', { exact: true }).fill('abc')
+  await expect(page.getByText('Use at least 4 characters.')).toBeVisible()
+  await page.getByLabel('New password', { exact: true }).fill('abcd')
+  await page.getByLabel('Confirm new password').fill('abce')
+  await expect(page.getByText('The passwords do not match.')).toBeVisible()
+  await expect(change).toBeDisabled()
+  await page.getByLabel('Confirm new password').fill('abcd')
+  await expect(page.getByText('The passwords do not match.')).toHaveCount(0)
+  await expect(change).toBeEnabled()
+})
+
+test('a ready-made indexer is added with one click, and Music is not in the menu', async ({ page }) => {
+  await page.goto('/settings/indexers')
+  await expect(page.getByRole('heading', { name: 'Ready-made indexers' })).toBeVisible()
+  await page.getByRole('button', { name: 'Add The Pirate Bay' }).click()
+  await expect(page.getByText('The Pirate Bay added')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Add The Pirate Bay' })).toHaveCount(0)
+  await expect(page.getByRole('cell', { name: 'The Pirate Bay' })).toBeVisible()
+
+  await expect(page.getByRole('link', { name: 'Films' })).toBeVisible()
+  await expect(page.getByRole('link', { name: /Music/ })).toHaveCount(0)
+  await expect(page.getByText('Soon', { exact: true })).toHaveCount(0)
+})
+
+test('the side menu has a search box that lists results underneath', async ({ page }) => {
+  await page.goto('/calendar')
+  const box = page.getByRole('searchbox', { name: 'Search films and series' })
+  await expect(box).toBeVisible()
+  await box.fill('zzqqxx')
+  const results = page.getByRole('region', { name: 'Search results' })
+  await expect(results.getByText('Nothing found for "zzqqxx".')).toBeVisible()
+  // Clearing puts the menu back as it was.
+  await page.getByRole('button', { name: 'Clear search' }).click()
+  await expect(results).toHaveCount(0)
+  await expect(box).toHaveValue('')
+
+  // Things that can be clicked show a pointer.
+  expect(await page.getByRole('button', { name: 'Sign out' }).evaluate((el) => getComputedStyle(el).cursor)).toBe('pointer')
+})

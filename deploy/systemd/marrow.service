@@ -1,0 +1,50 @@
+[Unit]
+Description=Marrow media control plane
+Documentation=https://github.com/usersaynoso/Marrow
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=marrow
+Group=marrow
+Environment=MARROW_DATA_DIR=/var/lib/marrow
+Environment=MARROW_ADDR=:7373
+# Local settings (MARROW_BASE_URL, MARROW_SETUP_TOKEN and so on) go here.
+EnvironmentFile=-/etc/marrow/marrow.env
+ExecStart=/usr/bin/marrow
+Restart=on-failure
+RestartSec=5
+# Let downloads in flight and the tunnel close cleanly.
+TimeoutStopSec=30
+KillSignal=SIGTERM
+UMask=0002
+
+# Sandboxing. Marrow writes to its data folder and to your media folders.
+# The library is wherever you put it, so the filesystem is left writable for
+# the marrow user's own files; add ReadWritePaths= and ProtectSystem=strict
+# if you would rather list the folders by hand.
+StateDirectory=marrow
+StateDirectoryMode=0750
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=full
+ProtectHome=read-only
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+RestrictSUIDSGID=true
+RestrictRealtime=true
+RestrictNamespaces=true
+LockPersonality=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+SystemCallArchitectures=native
+CapabilityBoundingSet=
+AmbientCapabilities=
+
+[Install]
+WantedBy=multi-user.target
