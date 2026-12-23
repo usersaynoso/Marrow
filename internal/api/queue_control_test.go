@@ -13,17 +13,21 @@ import (
 
 // remote is a download client that can be told to pause, resume and reorder.
 type remote struct {
-	did  []string
-	fail error
+	did     []string
+	removed []string
+	fail    error
 }
 
 func (c *remote) Protocol() string                                         { return "usenet" }
 func (c *remote) Test(context.Context) error                               { return nil }
 func (c *remote) Add(context.Context, download.AddRequest) (string, error) { return "", nil }
 func (c *remote) Items(context.Context) ([]download.Item, error)           { return nil, nil }
-func (c *remote) Remove(context.Context, string, bool) error               { return nil }
-func (c *remote) Pause(_ context.Context, id string) error                 { return c.note("pause " + id) }
-func (c *remote) Resume(_ context.Context, id string) error                { return c.note("resume " + id) }
+func (c *remote) Remove(_ context.Context, id string, _ bool) error {
+	c.removed = append(c.removed, id)
+	return nil
+}
+func (c *remote) Pause(_ context.Context, id string) error  { return c.note("pause " + id) }
+func (c *remote) Resume(_ context.Context, id string) error { return c.note("resume " + id) }
 func (c *remote) Move(_ context.Context, id string, top bool) error {
 	if top {
 		return c.note("top " + id)

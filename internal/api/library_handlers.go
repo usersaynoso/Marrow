@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -309,6 +310,8 @@ func (s *Server) deleteLibraryItem(w http.ResponseWriter, r *http.Request) error
 			return errf(http.StatusBadGateway, "could not remove the files: %v", err)
 		}
 	}
+	// Its downloads go first: once the title is gone nothing remembers them.
+	s.Engine.RemoveItemDownloads(context.WithoutCancel(r.Context()), id)
 	if err := s.Library.Delete(r.Context(), id, q.Get("exclude") == "1"); err != nil {
 		return metaErr(err)
 	}

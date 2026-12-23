@@ -599,6 +599,7 @@ func (s *Server) compatDelete(mediaType string) handlerFunc {
 				return arrErr(w, http.StatusInternalServerError, err.Error())
 			}
 		}
+		s.Engine.RemoveItemDownloads(context.WithoutCancel(ctx), id)
 		if err := s.Library.Delete(ctx, id, q.Get("addImportExclusion") == "true" || q.Get("addImportListExclusion") == "true"); err != nil {
 			return arrErr(w, http.StatusInternalServerError, err.Error())
 		}

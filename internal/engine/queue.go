@@ -346,6 +346,28 @@ func (e *Engine) RemoveQueueItem(ctx context.Context, id int64, deleteData, bloc
 	return nil
 }
 
+// RemoveItemDownloads stops every unfinished download for a title and takes
+// it, and whatever it had fetched, out of its download client. It is called
+// before a title is deleted: the queue rows go with the title, and without
+// this the downloads would carry on with nothing waiting for them.
+func (e *Engine) RemoveItemDownloads(ctx context.Context, itemID int64) int {
+	rows, err := e.queueRows(ctx, `media_item_id = ? AND status != 'imported'`, itemID)
+	if err != nil {
+		return 0
+	}
+	n := 0
+	for _, q := range rows {
+		if q.ClientID > 0 {
+			e.removeFromClient(ctx, q, true)
+		}
+		if _, err := e.DB.ExecContext(ctx, `DELETE FROM queue_items WHERE id = ?`, q.ID); err == nil {
+			n++
+			e.Hub.Publish(events.TopicQueue, map[string]any{"op": "removed", "id": q.ID, "item": itemID})
+		}
+	}
+	return n
+}
+
 // ClearQueue takes every imported download out of the queue and, when
 // failed is set, every failed one too. It returns how many went. Library
 // files are never touched; what a failed download left in its client goes

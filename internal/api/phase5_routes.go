@@ -613,6 +613,7 @@ func (s *Server) bulkRoutes() {
 						continue
 					}
 				}
+				s.Engine.RemoveItemDownloads(context.WithoutCancel(ctx), id)
 				if err := s.Library.Delete(ctx, id, in.Exclude); err != nil {
 					if !errors.Is(err, library.ErrNotFound) {
 						failures = append(failures, fmt.Sprintf("title %d: %v", id, err))
