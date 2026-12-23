@@ -10,9 +10,11 @@
 
 ![The Films page, with a poster for each film and a label saying whether it is available or wanted](docs/screenshots/films-light.jpg)
 
-Marrow runs on a home server, a NAS or an old laptop. You tell it what you want to watch. It finds a good copy, hands it to your download client, files it tidily in your library and keeps Plex, Jellyfin or Emby up to date.
+Marrow is a modern-day alternative to Radarr and Sonarr. It combines film and series management, a request portal, a start page and a player in one small program, with one sign-in and one set of settings.
 
-It does the jobs usually split between Radarr, Sonarr, a request portal and a dashboard, with one sign-in and one set of settings.
+It runs on a home server, a NAS or an old laptop. You tell it what you want to watch. It finds a good copy, hands it to your download client, files it tidily in your library and keeps Plex, Jellyfin or Emby up to date.
+
+Already using Radarr and Sonarr? Marrow [brings your library across](docs/migrating.md) without moving a file. The [wiki](https://github.com/usersaynoso/Marrow/wiki) has the full guide.
 
 > **Early release.** Marrow is at version 0.1 and is a pre-release. It works, but it has had little use outside its author's house. See [Known limits](docs/limits.md).
 
@@ -210,6 +212,8 @@ The installed Windows and Mac programs keep everything in your own user folder, 
 - **Moving in.** Imports from Radarr and Sonarr, or from folders already on disk, without moving a file.
 
 ## Documentation
+
+The [wiki](https://github.com/usersaynoso/Marrow/wiki) is the full guide, from installing to troubleshooting. The pages below are kept with the code.
 
 - [Installing](docs/install.md): Docker, packages, systemd, the Windows and Mac programs, reverse proxies.
 - [Configuration](docs/configuration.md): environment variables, the data folder, the command line.

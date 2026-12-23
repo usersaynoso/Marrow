@@ -12,6 +12,7 @@ import (
 	"github.com/usersaynoso/marrow/internal/mediasync"
 	"github.com/usersaynoso/marrow/internal/player"
 	"github.com/usersaynoso/marrow/internal/sched"
+	"github.com/usersaynoso/marrow/internal/scoring"
 	"github.com/usersaynoso/marrow/internal/storage"
 	"github.com/usersaynoso/marrow/internal/subtitles"
 )
@@ -66,6 +67,10 @@ func (a *App) buildPhase4(ctx context.Context) error {
 			}
 			return 0
 		},
+		Smaller: func(ctx context.Context, presetID int64, fresh, held int64) bool {
+			p, err := a.Presets.Get(ctx, presetID)
+			return err == nil && p.TieBreakers.SmallerReplaces && scoring.SmallerEnough(fresh, held)
+		},
 		Recompute: func(ctx context.Context, itemID int64) { _ = a.Library.RecomputeStatus(ctx, itemID) },
 		AfterImport: func(ctx context.Context, _ int64, fileIDs []int64) {
 			seen := map[string]bool{}
@@ -88,6 +93,7 @@ func (a *App) buildPhase4(ctx context.Context) error {
 
 	a.Sched.Add(sched.Job{Name: "import.pending", Label: "Import finished downloads", Every: 2 * time.Minute, StartDelay: 20 * time.Second, Run: a.Importer.ImportPending})
 	a.Sched.Add(sched.Job{Name: "trash.purge", Label: "Empty expired files from the trash", Every: time.Hour, Jitter: 0.2, StartDelay: 5 * time.Minute, Run: a.Files.PurgeExpired})
+	a.Sched.Add(sched.Job{Name: "files.verify", Label: "Check library files are still there", Every: 15 * time.Minute, Jitter: 0.2, StartDelay: 90 * time.Second, Run: a.Files.VerifyJob})
 	a.Sched.Add(sched.Job{Name: "player.reap", Label: "Close idle playback sessions", Every: time.Minute, StartDelay: time.Minute, Run: a.Player.Reap})
 	return a.buildPhase5(ctx)
 }

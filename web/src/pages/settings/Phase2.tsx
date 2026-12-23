@@ -25,7 +25,7 @@ const tileDef: ResourceDef<Tile & Row> = {
   noun: 'tile',
   emptyTitle: 'No tiles yet',
   empty: 'Add the web pages you use every day: Plex, Jellyfin, a download client, your router.',
-  header: 'Tiles appear on the home page with a live health badge.',
+  header: 'With services switched on, tiles appear on the home page with a live health badge.',
   fields: [
     { key: 'title', label: 'Name', required: true, placeholder: 'Plex' },
     { key: 'url', label: 'Address', type: 'url', required: true, placeholder: 'http://192.168.1.10:32400/web' },
@@ -45,7 +45,24 @@ const tileDef: ResourceDef<Tile & Row> = {
 }
 
 export function PortalSettings() {
-  return <ResourceManager def={tileDef} />
+  const qc = useQueryClient()
+  const q = useQuery({ queryKey: ['portal-settings'], queryFn: () => api.get<{ enabled: boolean }>('/portal/settings') })
+  const save = useMutation({
+    mutationFn: (enabled: boolean) => api.put<{ enabled: boolean }>('/portal/settings', { enabled }),
+    onSuccess: (d) => {
+      qc.setQueryData(['portal-settings'], d)
+      notify.success(d.enabled ? 'Services are on the home page' : 'Services are hidden')
+    },
+    onError: (e) => notify.error('Could not save', errorMessage(e)),
+  })
+  return (
+    <>
+      <Panel className="mb-6 px-5 py-4">
+        <Toggle checked={q.data?.enabled === true} disabled={q.isLoading || save.isPending} onChange={(on) => save.mutate(on)} label="Show services on the home page" description="A Services section with these tiles, for everyone who may see them. Off, the home page leaves it out." />
+      </Panel>
+      <ResourceManager def={tileDef} />
+    </>
+  )
 }
 
 // ------------------------------------------------------------ import lists

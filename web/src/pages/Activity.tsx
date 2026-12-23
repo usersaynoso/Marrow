@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Ban, Download, History as HistoryIcon, Trash2, RotateCw, ShieldOff } from 'lucide-react'
+import { ArrowDownToLine, ArrowUpToLine, Ban, Download, Eraser, History as HistoryIcon, Pause, Play, Trash2, RotateCw, ShieldOff } from 'lucide-react'
 import { useCallback, useState } from 'react'
 import { Link } from 'react-router'
 
@@ -8,7 +8,7 @@ import { fmtAgo, fmtBytes, fmtDuration } from '@/lib/format'
 import { useTopic } from '@/lib/live'
 import { useMe } from '@/lib/session'
 import type { HistoryRow, QueueItem } from '@/lib/types'
-import { Badge, Button, Checkbox, Empty, ErrorNote, IconButton, PageHeader, Panel, Spinner, Tabs } from '@/ui/kit'
+import { Badge, Button, Checkbox, Empty, ErrorNote, IconButton, PageHeader, Panel, Pill, Spinner, Tabs } from '@/ui/kit'
 import { Modal } from '@/ui/overlay'
 import { notify } from '@/ui/toast'
 
@@ -33,6 +33,8 @@ function Queue() {
   const [live, setLive] = useState<Record<number, Live>>({})
   const [removing, setRemoving] = useState<QueueItem | null>(null)
   const [blocklist, setBlocklist] = useState(false)
+  // Which download client's jobs to show; null shows them all.
+  const [client, setClient] = useState<number | null>(null)
   // Speed and time left arrive on the event stream, not in the table.
   useTopic(
     'queue',
@@ -51,6 +53,28 @@ function Queue() {
     onSuccess: () => (notify.info('Import started'), void qc.invalidateQueries({ queryKey: ['queue'] })),
     onError: (e) => notify.error('Could not start the import', errorMessage(e)),
   })
+  const control = useMutation({
+    mutationFn: (v: { id: number; action: 'pause' | 'resume' | 'top' | 'bottom' }) => api.post(`/queue/${v.id}/control`, { action: v.action }),
+    onSuccess: (_, v) => {
+      if (v.action === 'top') notify.success('Moved to the front of the queue')
+      if (v.action === 'bottom') notify.success('Moved to the back of the queue')
+      void qc.invalidateQueries({ queryKey: ['queue'] })
+    },
+    onError: (e) => notify.error('The download client would not do that', errorMessage(e)),
+  })
+  // Clearing: imported downloads always, failed ones when the box is ticked.
+  const [clearing, setClearing] = useState(false)
+  const [clearFailed, setClearFailed] = useState(false)
+  const clear = useMutation({
+    mutationFn: () => api.post<{ removed: number }>('/queue/clear', { failed: clearFailed }),
+    onSuccess: (r) => {
+      setClearing(false)
+      setClearFailed(false)
+      notify.success(r.removed === 1 ? '1 download cleared' : `${r.removed} downloads cleared`)
+      void qc.invalidateQueries({ queryKey: ['queue'] })
+    },
+    onError: (e) => notify.error('Could not clear the queue', errorMessage(e)),
+  })
   if (q.isLoading) return <Spinner />
   if (q.error) return <ErrorNote>{errorMessage(q.error)}</ErrorNote>
   if (!q.data?.length)
@@ -61,8 +85,38 @@ function Queue() {
         </Empty>
       </Panel>
     )
+  // One filter per download client that has something in the queue.
+  const clients = new Map<number, { name: string; count: number }>()
+  for (const row of q.data) {
+    if (row.client_id === null) continue
+    const c = clients.get(row.client_id) ?? { name: row.client_name ?? 'Unnamed client', count: 0 }
+    clients.set(row.client_id, { ...c, count: c.count + 1 })
+  }
+  const shown = client !== null && clients.has(client) ? q.data.filter((row) => row.client_id === client) : q.data
+  const imported = q.data.filter((row) => row.status === 'imported').length
+  const failed = q.data.filter((row) => row.status === 'failed').length
+  const toClear = imported + (clearFailed ? failed : 0)
   return (
     <>
+      {imported + failed > 0 && (
+        <div className="mb-4 flex justify-end">
+          <Button size="sm" icon={<Eraser />} onClick={() => setClearing(true)}>
+            Clear finished
+          </Button>
+        </div>
+      )}
+      {clients.size > 1 && (
+        <div className="mb-4 flex flex-wrap gap-2" role="group" aria-label="Show downloads from">
+          <Pill active={shown === q.data} onClick={() => setClient(null)}>
+            All ({q.data.length})
+          </Pill>
+          {[...clients.entries()].map(([id, c]) => (
+            <Pill key={id} active={shown !== q.data && client === id} onClick={() => setClient(id)}>
+              {c.name} ({c.count})
+            </Pill>
+          ))}
+        </div>
+      )}
       <Panel className="overflow-x-auto">
         <table className="data">
           <thead>
@@ -75,10 +129,13 @@ function Queue() {
             </tr>
           </thead>
           <tbody>
-            {q.data.map((row) => {
+            {shown.map((row) => {
               const l = live[row.id]
               const active = row.status === 'downloading' || row.status === 'queued' || row.status === 'stalled'
               const pct = Math.round(row.progress * 100)
+              const paused = active && row.paused
+              // A watch folder only takes files: it has nothing to pause or reorder.
+              const controllable = active && row.client_id !== null && row.client_kind !== 'blackhole'
               return (
                 <tr key={row.id}>
                   <td className="whitespace-nowrap">
@@ -109,7 +166,7 @@ function Queue() {
                     )}
                   </td>
                   <td className="max-w-xs">
-                    <Badge tone={statusTone[row.status]}>{statusName[row.status]}</Badge>
+                    <Badge tone={paused ? 'warn' : statusTone[row.status]}>{paused ? 'Paused' : statusName[row.status]}</Badge>
                     {(row.error || row.quarantine_reason) && (
                       <p className="mt-1 text-xs text-muted" title={row.error || row.quarantine_reason}>
                         {row.error || row.quarantine_reason}
@@ -129,6 +186,19 @@ function Queue() {
                         )}
                       </>
                     )}
+                    {controllable && (
+                      <>
+                        <IconButton label={paused ? 'Resume this download' : 'Pause this download'} disabled={control.isPending} onClick={() => control.mutate({ id: row.id, action: paused ? 'resume' : 'pause' })}>
+                          {paused ? <Play /> : <Pause />}
+                        </IconButton>
+                        <IconButton label="Download this next: move it to the front of the queue" disabled={control.isPending} onClick={() => control.mutate({ id: row.id, action: 'top' })}>
+                          <ArrowUpToLine />
+                        </IconButton>
+                        <IconButton label="Download this last: move it to the back of the queue" disabled={control.isPending} onClick={() => control.mutate({ id: row.id, action: 'bottom' })}>
+                          <ArrowDownToLine />
+                        </IconButton>
+                      </>
+                    )}
                     <IconButton label="Remove from the queue" onClick={() => setRemoving(row)}>
                       <Trash2 />
                     </IconButton>
@@ -139,6 +209,27 @@ function Queue() {
           </tbody>
         </table>
       </Panel>
+      <Modal
+        open={clearing}
+        onClose={() => setClearing(false)}
+        title="Clear finished downloads?"
+        footer={
+          <>
+            <Button variant="quiet" onClick={() => setClearing(false)}>
+              Cancel
+            </Button>
+            <Button variant="primary" disabled={toClear === 0} loading={clear.isPending} onClick={() => clear.mutate()}>
+              {toClear === 1 ? 'Clear 1 download' : `Clear ${toClear} downloads`}
+            </Button>
+          </>
+        }
+      >
+        <p className="mb-3 text-sm text-muted">
+          {imported === 1 ? '1 imported download is' : `${imported} imported downloads are`} taken off this list. The files stay in your library.
+        </p>
+        <Checkbox checked={clearFailed} onChange={setClearFailed} disabled={failed === 0} label={failed === 0 ? 'Also clear failed downloads (there are none)' : `Also clear failed downloads (${failed})`} />
+        {clearFailed && failed > 0 && <p className="mt-2 text-[13px] text-muted">Anything a failed download left in its download client is removed with it.</p>}
+      </Modal>
       <Modal
         open={removing !== null}
         onClose={() => setRemoving(null)}

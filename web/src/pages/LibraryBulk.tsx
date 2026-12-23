@@ -122,7 +122,7 @@ export function LibraryBulk({ type, rows }: { type: MediaType; rows: LibraryRow[
                   {r.title} <span className="font-normal text-muted">{r.year || ''}</span>
                 </td>
                 <td className="px-2 py-2">
-                  <StatusBadge status={r.status} />
+                  <StatusBadge status={r.status} ended={r.series_status === 'ended'} />
                 </td>
                 <td className="px-2 py-2 text-muted">{r.monitored ? 'Yes' : 'No'}</td>
                 <td className="px-2 py-2 text-muted">{presetName(r.preset_id)}</td>

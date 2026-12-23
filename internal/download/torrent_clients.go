@@ -36,7 +36,9 @@ func (q *qbittorrent) login(ctx context.Context) error {
 	if status == http.StatusForbidden {
 		return errors.New("qBittorrent has temporarily banned this address after too many failed logins")
 	}
-	if status != http.StatusOK || !strings.HasPrefix(strings.TrimSpace(string(body)), "Ok") {
+	// Older versions answer 200 "Ok." or 200 "Fails."; newer ones answer 204
+	// with no body, and 401 for a wrong password.
+	if status != http.StatusNoContent && (status != http.StatusOK || !strings.HasPrefix(strings.TrimSpace(string(body)), "Ok")) {
 		return ErrAuth
 	}
 	q.mu.Lock()
@@ -118,10 +120,25 @@ func (q *qbittorrent) Add(ctx context.Context, r AddRequest) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if strings.Contains(strings.ToLower(string(body)), "fail") {
+	if qbitRefused(body) {
 		return "", errors.New("qBittorrent refused the torrent (it may already be there, or the file is invalid)")
 	}
 	return hash, nil
+}
+
+// qbitRefused reads the answer to an add. Older versions say "Ok." or
+// "Fails."; 5.2 and later send counts, whose field names mention failure even
+// when the torrent was added.
+func qbitRefused(body []byte) bool {
+	var counts struct {
+		Success *int `json:"success_count"`
+		Pending int  `json:"pending_count"`
+		Failure int  `json:"failure_count"`
+	}
+	if json.Unmarshal(body, &counts) == nil && counts.Success != nil {
+		return counts.Failure > 0 && *counts.Success+counts.Pending == 0
+	}
+	return strings.Contains(strings.ToLower(string(body)), "fail")
 }
 
 func (q *qbittorrent) Items(ctx context.Context) ([]Item, error) {

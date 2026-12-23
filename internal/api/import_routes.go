@@ -82,6 +82,7 @@ type work struct {
 	Year      int
 	Monitored bool
 	Seasons   []int
+	Episodes  []arrimport.EpisodeFlag
 	Folder    string // absolute path of existing files as Marrow sees it, "" for none
 }
 
@@ -224,6 +225,22 @@ func (s *Server) runImport(items []work, presetID *int64, fallback map[string]*r
 					st.Existing++
 				}
 			})
+			// Episodes chosen one by one keep their own setting. A title that
+			// was already here is left as it is.
+			if created && len(w.Episodes) > 0 {
+				byState := map[bool][]int64{}
+				for _, ep := range w.Episodes {
+					var epID int64
+					if s.DB.QueryRowContext(ctx, `SELECT id FROM episodes WHERE media_item_id = ? AND season_number = ? AND episode_number = ?`, id, ep.Season, ep.Episode).Scan(&epID) == nil {
+						byState[ep.Monitored] = append(byState[ep.Monitored], epID)
+					}
+				}
+				for on, ids := range byState {
+					if err := s.Library.SetEpisodesMonitored(ctx, id, ids, on); err != nil {
+						s.importJob.problem("%s: its episode monitoring could not be copied: %v", w.Label, err)
+					}
+				}
+			}
 			if w.Folder == "" {
 				return
 			}
@@ -367,7 +384,7 @@ func (s *Server) importRoutes() {
 			if in.MonitoredOnly && !t.Monitored {
 				continue
 			}
-			wk := work{Label: t.Title, MediaType: t.MediaType, TMDBID: t.TMDBID, TVDBID: t.TVDBID, IMDBID: t.IMDBID, Title: t.Title, Year: t.Year, Monitored: t.Monitored, Seasons: t.Seasons}
+			wk := work{Label: t.Title, MediaType: t.MediaType, TMDBID: t.TMDBID, TVDBID: t.TVDBID, IMDBID: t.IMDBID, Title: t.Title, Year: t.Year, Monitored: t.Monitored, Seasons: t.Seasons, Episodes: t.Episodes}
 			if in.TakeFiles && t.HasFiles {
 				if p := filepath.FromSlash(arrimport.MapPath(t.Path, in.PathFrom, in.PathTo)); dirExists(p) {
 					wk.Folder = p

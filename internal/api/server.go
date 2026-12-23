@@ -78,7 +78,7 @@ func New(a *app.App, static fs.FS) *Server {
 
 // Handler returns the root handler with global middleware applied.
 func (s *Server) Handler() http.Handler {
-	return s.recoverer(s.securityHeaders(s.mux))
+	return s.recoverer(s.securityHeaders(compatPaths(s.mux)))
 }
 
 func writeJSON(w http.ResponseWriter, code int, v any) {

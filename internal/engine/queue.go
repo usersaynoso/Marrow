@@ -38,6 +38,7 @@ type queueRow struct {
 	Retries      int
 	AddedAt      int64
 	OutputPath   string
+	Paused       bool
 }
 
 func (e *Engine) queueRows(ctx context.Context, where string, args ...any) ([]queueRow, error) {
@@ -50,7 +51,7 @@ func (e *Engine) queueRows(ctx context.Context, where string, args ...any) ([]qu
 		prog, _ := r["progress"].(float64)
 		out = append(out, queueRow{ID: num(r["id"]), ItemID: num(r["media_item_id"]), EpisodeIDs: parseIDs(str(r["episode_ids"])), ClientID: num(r["download_client_id"]), IndexerID: num(r["indexer_id"]),
 			ClientItemID: str(r["client_item_id"]), Title: str(r["release_title"]), GUID: str(r["guid"]), Protocol: str(r["protocol"]), Size: num(r["size_bytes"]), Status: str(r["status"]),
-			Progress: prog, StalledSince: num(r["stalled_since"]), Retries: int(num(r["retries"])), AddedAt: num(r["added_at"]), OutputPath: str(r["output_path"])})
+			Progress: prog, StalledSince: num(r["stalled_since"]), Retries: int(num(r["retries"])), AddedAt: num(r["added_at"]), OutputPath: str(r["output_path"]), Paused: num(r["paused"]) != 0})
 	}
 	return out, nil
 }
@@ -140,10 +141,11 @@ func (e *Engine) applyItem(ctx context.Context, q queueRow, it *download.Item, c
 				return
 			}
 		}
-		if status != q.Status || it.Progress != q.Progress || (stalledSince == nil) != (q.StalledSince == 0) {
-			_, _ = e.DB.ExecContext(ctx, `UPDATE queue_items SET status = ?, progress = ?, stalled_since = ?, size_bytes = CASE WHEN ? > 0 THEN ? ELSE size_bytes END, updated_at = ? WHERE id = ?`,
-				status, it.Progress, stalledSince, it.SizeBytes, it.SizeBytes, now, q.ID)
-			e.Hub.Publish(events.TopicQueue, map[string]any{"op": "progress", "id": q.ID, "item": q.ItemID, "status": status, "progress": it.Progress, "speed": it.SpeedBps, "eta": it.ETASeconds})
+		paused := it.State == download.StatePaused
+		if status != q.Status || it.Progress != q.Progress || (stalledSince == nil) != (q.StalledSince == 0) || paused != q.Paused {
+			_, _ = e.DB.ExecContext(ctx, `UPDATE queue_items SET status = ?, progress = ?, stalled_since = ?, paused = ?, size_bytes = CASE WHEN ? > 0 THEN ? ELSE size_bytes END, updated_at = ? WHERE id = ?`,
+				status, it.Progress, stalledSince, paused, it.SizeBytes, it.SizeBytes, now, q.ID)
+			e.Hub.Publish(events.TopicQueue, map[string]any{"op": "progress", "id": q.ID, "item": q.ItemID, "status": status, "progress": it.Progress, "speed": it.SpeedBps, "eta": it.ETASeconds, "paused": paused})
 		}
 	}
 }
@@ -155,6 +157,72 @@ func firstNonEmpty(vals ...string) string {
 		}
 	}
 	return ""
+}
+
+// The things an admin can do to a download from the Activity page.
+const (
+	ActionPause  = "pause"
+	ActionResume = "resume"
+	ActionTop    = "top"
+	ActionBottom = "bottom"
+)
+
+// ErrNoControl means the download cannot be paused, resumed or moved.
+var ErrNoControl = errors.New("that download cannot be controlled")
+
+// ControlQueueItem pauses or resumes a download in its client, or moves it
+// to the front or back of that client's queue.
+func (e *Engine) ControlQueueItem(ctx context.Context, id int64, action string) error {
+	rows, err := e.queueRows(ctx, `id = ?`, id)
+	if err != nil {
+		return err
+	}
+	if len(rows) == 0 {
+		return fmt.Errorf("%w: it is no longer in the queue", ErrNoControl)
+	}
+	q := rows[0]
+	if q.Status != "queued" && q.Status != "downloading" && q.Status != "stalled" {
+		return fmt.Errorf("%w: it has already finished downloading", ErrNoControl)
+	}
+	if q.ClientID == 0 {
+		return fmt.Errorf("%w: its download client was removed", ErrNoControl)
+	}
+	cl, cr, err := e.ClientByID(ctx, q.ClientID)
+	if err != nil {
+		return err
+	}
+	ctl, ok := cl.(download.Controller)
+	if !ok {
+		return fmt.Errorf("%w: %s is a watch folder, which Marrow can only hand files to", ErrNoControl, cr.Name)
+	}
+	cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	switch action {
+	case ActionPause:
+		err = ctl.Pause(cctx, q.ClientItemID)
+	case ActionResume:
+		err = ctl.Resume(cctx, q.ClientItemID)
+	case ActionTop:
+		err = ctl.Move(cctx, q.ClientItemID, true)
+	case ActionBottom:
+		err = ctl.Move(cctx, q.ClientItemID, false)
+	default:
+		return fmt.Errorf("%w: unknown action %q", ErrNoControl, action)
+	}
+	if err != nil {
+		return fmt.Errorf("%s: %w", cr.Name, err)
+	}
+	if action == ActionPause || action == ActionResume {
+		// Shown at once; the next poll confirms it from the client itself.
+		paused := action == ActionPause
+		status := q.Status
+		if paused {
+			status = "queued"
+		}
+		_, _ = e.DB.ExecContext(ctx, `UPDATE queue_items SET paused = ?, status = ?, stalled_since = CASE WHEN ? THEN NULL ELSE stalled_since END, updated_at = ? WHERE id = ? AND status IN `+activeStatuses, paused, status, paused, e.Now().Unix(), id)
+	}
+	e.Hub.Publish(events.TopicQueue, map[string]any{"op": "control", "id": id, "item": q.ItemID, "action": action})
+	return nil
 }
 
 // failQueue marks a download failed, blocklists the release, removes it from
@@ -276,6 +344,28 @@ func (e *Engine) RemoveQueueItem(ctx context.Context, id int64, deleteData, bloc
 	}
 	e.Hub.Publish(events.TopicQueue, map[string]any{"op": "removed", "id": id, "item": q.ItemID})
 	return nil
+}
+
+// ClearQueue takes every imported download out of the queue and, when
+// failed is set, every failed one too. It returns how many went. Library
+// files are never touched; what a failed download left in its client goes
+// with it, as it does when one is removed by hand.
+func (e *Engine) ClearQueue(ctx context.Context, failed bool) (int, error) {
+	where := `status = 'imported'`
+	if failed {
+		where = `status IN ('imported', 'failed')`
+	}
+	rows, err := e.queueRows(ctx, where)
+	if err != nil {
+		return 0, err
+	}
+	n := 0
+	for _, q := range rows {
+		if err := e.RemoveQueueItem(ctx, q.ID, true, false); err == nil {
+			n++
+		}
+	}
+	return n, nil
 }
 
 // FailImport lets the importer report a bad download (a fake, a sample, the
@@ -444,7 +534,7 @@ func (e *Engine) grabFromFeed(ctx context.Context, itemID int64, results []index
 		if active > 0 {
 			return nil
 		}
-		cands, err := e.evaluate(ctx, it, p, nil, nil, results, cfg)
+		cands, err := e.evaluate(ctx, it, p, nil, nil, results, cfg, false)
 		if err != nil {
 			return err
 		}
@@ -467,7 +557,7 @@ func (e *Engine) grabFromFeed(ctx context.Context, itemID int64, results []index
 	if len(want) == 0 {
 		return nil
 	}
-	cands, err := e.evaluate(ctx, it, p, eps, want, results, cfg)
+	cands, err := e.evaluate(ctx, it, p, eps, want, results, cfg, false)
 	if err != nil {
 		return err
 	}

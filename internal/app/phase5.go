@@ -11,6 +11,7 @@ import (
 	"github.com/usersaynoso/marrow/internal/notify"
 	"github.com/usersaynoso/marrow/internal/sched"
 	"github.com/usersaynoso/marrow/internal/tunnel"
+	"github.com/usersaynoso/marrow/internal/update"
 )
 
 // buildPhase5 adds notifications, backups, the tunnel and the health watch.
@@ -20,9 +21,12 @@ func (a *App) buildPhase5(ctx context.Context) error {
 	a.Backups = &backup.Service{DB: a.DB, Settings: a.Settings, Log: a.Log, Hub: a.Hub, Dir: a.Cfg.Sub("backups"), DataDir: a.Cfg.DataDir, Version: config.Version, KeySource: a.Box.Source}
 	a.Tunnel = &tunnel.Service{DB: a.DB, Box: a.Box, Log: a.Log, Hub: a.Hub, Local: loopbackURL(a.Cfg.Addr)}
 	a.OnClose(a.Tunnel.Stop)
+	a.Updates = &update.Service{Settings: a.Settings, Runtime: a.Runtime}
+	a.Watch = a.newWatch()
 
 	a.Sched.Add(sched.Job{Name: "backup.scheduled", Label: "Back up the database", Every: 30 * time.Minute, Jitter: 0.1, StartDelay: 4 * time.Minute, Run: a.Backups.RunScheduled})
 	a.Sched.Add(sched.Job{Name: "health.watch", Label: "Run the health checks", Every: 30 * time.Minute, Jitter: 0.2, StartDelay: 6 * time.Minute, Run: a.watchHealth})
+	a.Sched.Add(sched.Job{Name: "updates.check", Label: "Look for a newer Marrow", Every: 12 * time.Hour, Jitter: 0.2, StartDelay: 5 * time.Minute, Run: a.Updates.Job})
 	return nil
 }
 

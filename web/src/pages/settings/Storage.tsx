@@ -9,7 +9,7 @@ import { useEffect, useState } from 'react'
 import { api, errorMessage } from '@/lib/api'
 import { fmtBytes, fmtDateTime, fmtIn } from '@/lib/format'
 import { useMe } from '@/lib/session'
-import { Badge, Button, Empty, ErrorNote, Field, IconButton, Input, Note, Panel, Section, Select, Spinner, cx } from '@/ui/kit'
+import { Badge, Button, Empty, ErrorNote, Field, IconButton, Input, Note, Panel, Section, Select, Spinner, Toggle, cx } from '@/ui/kit'
 import { Advanced, Drawer, Modal } from '@/ui/overlay'
 import { ResourceManager, type ResourceDef, type Row, type Values } from '@/ui/resource'
 import { notify } from '@/ui/toast'
@@ -388,11 +388,119 @@ function RootFolders() {
   )
 }
 
+// ------------------------------------------------------------ rename files
+
+type RenamePlan = { count: number; sample: { media_item_id: number; title: string; from: string; to: string }[] }
+type RenameResult = { renamed: number; failed: { from: string; error: string }[] }
+
+// The part of two paths that differs, so a long folder path does not hide the change.
+function tail(path: string, other: string) {
+  const a = path.split('/')
+  const b = other.split('/')
+  let i = 0
+  while (i < a.length - 1 && i < b.length - 1 && a[i] === b[i]) i++
+  return a.slice(i).join('/')
+}
+
+function RenameFiles() {
+  const qc = useQueryClient()
+  const [open, setOpen] = useState(false)
+  const [result, setResult] = useState<RenameResult | null>(null)
+  const plan = useQuery({ queryKey: ['rename-plan'], queryFn: () => api.get<RenamePlan>('/library/rename'), enabled: open, gcTime: 0 })
+  const run = useMutation({
+    mutationFn: () => api.post<RenameResult>('/library/rename', { root: 0 }),
+    onSuccess: (r) => {
+      setResult(r)
+      void qc.invalidateQueries({ queryKey: ['rename-plan'] })
+      if (r.failed.length === 0) notify.success(r.renamed === 1 ? '1 file renamed' : `${r.renamed} files renamed`)
+    },
+    onError: (e) => notify.error('Could not rename the files', errorMessage(e)),
+  })
+  const close = () => (setOpen(false), setResult(null))
+  const n = plan.data?.count ?? 0
+  return (
+    <>
+      <Panel className="flex flex-wrap items-center justify-between gap-3 p-5">
+        <div className="min-w-0">
+          <div className="text-sm font-medium">Rename files to match</div>
+          <p className="mt-1 text-[13px] text-muted">New downloads are always named by each folder's scheme. This renames the files already in the library to match, after a scheme has changed.</p>
+        </div>
+        <Button onClick={() => setOpen(true)}>Check file names</Button>
+      </Panel>
+      <Modal
+        open={open}
+        onClose={close}
+        wide
+        title="Rename files to match the naming scheme"
+        footer={
+          result ? (
+            <Button variant="primary" onClick={close}>
+              Done
+            </Button>
+          ) : (
+            <>
+              <Button variant="quiet" onClick={close}>
+                Cancel
+              </Button>
+              <Button variant="primary" disabled={n === 0} loading={run.isPending} onClick={() => run.mutate()}>
+                {n === 1 ? 'Rename 1 file' : `Rename ${n} files`}
+              </Button>
+            </>
+          )
+        }
+      >
+        {result ? (
+          <div className="space-y-3 text-sm">
+            <p>{result.renamed === 1 ? '1 file was renamed.' : `${result.renamed} files were renamed.`}</p>
+            {result.failed.length > 0 && (
+              <>
+                <Note tone="warn">{result.failed.length === 1 ? '1 file was left as it was.' : `${result.failed.length} files were left as they were.`}</Note>
+                <ul className="max-h-64 space-y-2 overflow-y-auto text-[13px]">
+                  {result.failed.map((f) => (
+                    <li key={f.from}>
+                      <div className="break-all font-mono">{f.from}</div>
+                      <div className="text-muted">{f.error}</div>
+                    </li>
+                  ))}
+                </ul>
+              </>
+            )}
+          </div>
+        ) : plan.isLoading ? (
+          <Spinner />
+        ) : plan.error ? (
+          <ErrorNote>{errorMessage(plan.error)}</ErrorNote>
+        ) : n === 0 ? (
+          <p className="text-sm text-muted">Every file in the library is already named as its folder's scheme would name it.</p>
+        ) : (
+          <div className="space-y-3 text-sm">
+            <p>
+              {n === 1 ? '1 file is' : `${n} files are`} not named as the scheme would name {n === 1 ? 'it' : 'them'}. Subtitles beside a file are renamed with it, and folders left empty are removed. Nothing is ever overwritten.
+            </p>
+            <ul className="max-h-72 space-y-3 overflow-y-auto text-[13px]">
+              {plan.data!.sample.map((r) => (
+                <li key={r.from}>
+                  <div className="break-all font-mono text-muted line-through">{tail(r.from, r.to)}</div>
+                  <div className="break-all font-mono">{tail(r.to, r.from)}</div>
+                </li>
+              ))}
+            </ul>
+            {n > plan.data!.sample.length && <p className="text-[13px] text-muted">And {n - plan.data!.sample.length} more.</p>}
+          </div>
+        )}
+      </Modal>
+    </>
+  )
+}
+
 export function StorageSettings() {
   return (
     <div>
       <Section title="Library folders" description="Where films and series are kept, and how their files are named.">
         <RootFolders />
+        <div className="mt-4">
+          <RenameFiles />
+        </div>
       </Section>
       <Section title="Storage" description="This server's disks are always available. Add a bucket, an SFTP server or a WebDAV share to keep part of the library elsewhere.">
         <ResourceManager def={backendDef} />
@@ -447,13 +555,14 @@ const reasonNames: Record<string, string> = { deleted: 'Deleted', upgraded: 'Rep
 
 function TrashDays() {
   const qc = useQueryClient()
-  const q = useQuery({ queryKey: ['settings', 'files'], queryFn: () => api.get<{ trash_days: number }>('/settings/files') })
+  const q = useQuery({ queryKey: ['settings', 'files'], queryFn: () => api.get<{ trash_days: number; unmonitor_deleted: boolean }>('/settings/files') })
   const [days, setDays] = useState('')
+  const [unmonitor, setUnmonitor] = useState(false)
   useEffect(() => {
-    if (q.data) setDays(String(q.data.trash_days))
+    if (q.data) (setDays(String(q.data.trash_days)), setUnmonitor(q.data.unmonitor_deleted))
   }, [q.data])
   const save = useMutation({
-    mutationFn: () => api.put('/settings/files', { trash_days: Number(days) }),
+    mutationFn: () => api.put('/settings/files', { trash_days: Number(days), unmonitor_deleted: unmonitor }),
     onSuccess: () => (void qc.invalidateQueries({ queryKey: ['settings', 'files'] }), void qc.invalidateQueries({ queryKey: ['trash'] }), notify.success('Saved')),
     onError: (e) => notify.error(errorMessage(e)),
   })
@@ -463,6 +572,9 @@ function TrashDays() {
       <Field label="Keep deleted files for (days)" hint="0 deletes at once, with no way back." className="min-w-56 flex-1">
         <Input type="number" min={0} max={365} value={days} onChange={(e) => setDays(e.target.value)} />
       </Field>
+      <div className="order-last w-full">
+        <Toggle checked={unmonitor} onChange={setUnmonitor} label="Stop monitoring titles whose files I delete" description="Marrow checks every quarter of an hour that its files are still on disk. One deleted outside Marrow is normally fetched again; with this on, that film or episode is left alone instead." />
+      </div>
       <Button variant="primary" loading={save.isPending} onClick={() => save.mutate()}>
         Save
       </Button>

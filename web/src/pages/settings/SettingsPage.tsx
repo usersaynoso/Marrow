@@ -25,11 +25,26 @@ export function SettingsPage() {
     if (l.left < n.left) nav.scrollLeft -= n.left - l.left + 8
     else if (l.right > n.right) nav.scrollLeft += l.right - n.right + 8
   }, [section])
+  // The list is as tall as the room under it. That room grows as the page title scrolls
+  // away, so it is measured, not assumed: a fixed allowance left a gap under the list.
+  useLayoutEffect(() => {
+    const nav = navRef.current
+    const page = nav?.closest('main')
+    if (!nav || !page) return
+    const measure = () => nav.style.setProperty('--nav-top', `${Math.max(0, Math.round(nav.getBoundingClientRect().top))}px`)
+    measure()
+    page.addEventListener('scroll', measure, { passive: true })
+    window.addEventListener('resize', measure)
+    return () => {
+      page.removeEventListener('scroll', measure)
+      window.removeEventListener('resize', measure)
+    }
+  }, [])
   return (
     <>
       <PageHeader title={current ? current.label : 'Settings'} subtitle={current?.blurb} />
       <div className="flex flex-col gap-6 lg:flex-row">
-        <nav ref={navRef} aria-label="Settings sections" className="flex shrink-0 gap-1 overflow-x-auto pb-1 lg:sticky lg:top-0 lg:max-h-[calc(100dvh-9rem)] lg:w-52 lg:flex-col lg:self-start lg:overflow-y-auto lg:pb-0">
+        <nav ref={navRef} aria-label="Settings sections" className="flex shrink-0 gap-1 overflow-x-auto pb-1 lg:sticky lg:top-0 lg:max-h-[calc(100dvh-var(--nav-top,7rem)-2rem)] lg:w-52 lg:flex-col lg:self-start lg:overflow-y-auto lg:pb-0">
           {groups.map((g, i) => (
             <Fragment key={g}>
               {groups.length > 1 && <p className={cx('hidden px-3 pb-1 text-[11px] font-semibold tracking-[0.08em] text-muted uppercase lg:block', i > 0 && 'lg:pt-4')}>{g}</p>}

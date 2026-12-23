@@ -69,7 +69,10 @@ export function Home() {
   const [text, setText] = useState('')
   const term = useDebounced(text.trim(), 300)
   const [target, setTarget] = useState<Discovered | null>(null)
-  const tiles = useQuery({ queryKey: ['portal'], queryFn: () => api.get<Tile[]>('/portal') })
+  // Services are an extra: hidden until an admin switches them on in Settings.
+  const portal = useQuery({ queryKey: ['portal-settings'], queryFn: () => api.get<{ enabled: boolean }>('/portal/settings') })
+  const services = portal.data?.enabled === true
+  const tiles = useQuery({ queryKey: ['portal'], queryFn: () => api.get<Tile[]>('/portal'), enabled: services })
   const recent = useQuery({ queryKey: ['library', 'recent'], queryFn: () => api.get<LibraryRow[]>('/library?sort=added') })
   const requests = useQuery({ queryKey: ['requests'], queryFn: () => api.get<MediaRequest[]>('/requests'), enabled: can('editor') })
   const found = useQuery({ queryKey: ['search', term], queryFn: () => api.get<Found>(`/search?q=${encodeURIComponent(term)}`), enabled: term.length >= 2 })
@@ -101,11 +104,11 @@ export function Home() {
           <div className="flex justify-center p-12">
             <Spinner className="size-7" />
           </div>
-        ) : !found.data || found.data.library.length + found.data.tiles.length + found.data.discover.length === 0 ? (
+        ) : !found.data || found.data.library.length + (services ? found.data.tiles.length : 0) + found.data.discover.length === 0 ? (
           <Empty title="Nothing found">No match in your library, your services or the wider catalogue.</Empty>
         ) : (
           <>
-            {found.data.tiles.length > 0 && (
+            {services && found.data.tiles.length > 0 && (
               <Section title="Services">
                 <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
                   {found.data.tiles.map((t) => (
@@ -118,7 +121,7 @@ export function Home() {
               <Section title="In your library">
                 <div className="grid grid-cols-[repeat(auto-fill,minmax(8.5rem,1fr))] gap-x-4 gap-y-6">
                   {found.data.library.map((r) => (
-                    <PosterCard key={r.id} to={`/library/${r.id}`} src={r.poster_url} title={r.title} type={r.media_type} subtitle={r.year || ''} badge={r.status !== 'available' && <StatusBadge status={r.status} />} />
+                    <PosterCard key={r.id} to={`/library/${r.id}`} src={r.poster_url} title={r.title} type={r.media_type} subtitle={r.year || ''} badge={r.status !== 'available' && <StatusBadge status={r.status} ended={r.series_status === 'ended'} />} />
                   ))}
                 </div>
               </Section>
@@ -141,50 +144,52 @@ export function Home() {
           {homeBlocks.map((Block, i) => (
             <Block key={i} />
           ))}
-          <Section
-            title="Services"
-            actions={
-              (tiles.data?.length ?? 0) > 0 && (
-                <IconButton
-                  label="Check services now"
-                  onClick={() => void api.post('/portal/check').then(() => qc.invalidateQueries({ queryKey: ['portal'] }))}
-                >
-                  <RefreshCw />
-                </IconButton>
-              )
-            }
-          >
-            {tiles.isLoading ? (
-              <Spinner />
-            ) : !tiles.data?.length ? (
-              <Panel>
-                <Empty
-                  icon={<LayoutGrid />}
-                  title="Your services live here"
-                  action={
-                    can('admin') && (
-                      <Button variant="primary" to="/settings/portal">
-                        Add a tile
-                      </Button>
-                    )
-                  }
-                >
-                  Add tiles for Plex, Jellyfin, your router or anything else with a web page. Each gets a health badge and can open inside Marrow.
-                </Empty>
-              </Panel>
-            ) : (
-              [...byCategory.entries()].map(([cat, list]) => (
-                <div key={cat} className="mb-4">
-                  {cat && byCategory.size > 1 && <p className="mb-2 text-xs font-semibold tracking-wide text-muted uppercase">{cat}</p>}
-                  <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-                    {list.map((t) => (
-                      <TileCard key={t.id} tile={t} />
-                    ))}
+          {services && (
+            <Section
+              title="Services"
+              actions={
+                (tiles.data?.length ?? 0) > 0 && (
+                  <IconButton
+                    label="Check services now"
+                    onClick={() => void api.post('/portal/check').then(() => qc.invalidateQueries({ queryKey: ['portal'] }))}
+                  >
+                    <RefreshCw />
+                  </IconButton>
+                )
+              }
+            >
+              {tiles.isLoading ? (
+                <Spinner />
+              ) : !tiles.data?.length ? (
+                <Panel>
+                  <Empty
+                    icon={<LayoutGrid />}
+                    title="Your services live here"
+                    action={
+                      can('admin') && (
+                        <Button variant="primary" to="/settings/portal">
+                          Add a tile
+                        </Button>
+                      )
+                    }
+                  >
+                    Add tiles for Plex, Jellyfin, your router or anything else with a web page. Each gets a health badge and can open inside Marrow.
+                  </Empty>
+                </Panel>
+              ) : (
+                [...byCategory.entries()].map(([cat, list]) => (
+                  <div key={cat} className="mb-4">
+                    {cat && byCategory.size > 1 && <p className="mb-2 text-xs font-semibold tracking-wide text-muted uppercase">{cat}</p>}
+                    <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+                      {list.map((t) => (
+                        <TileCard key={t.id} tile={t} />
+                      ))}
+                    </div>
                   </div>
-                </div>
-              ))
-            )}
-          </Section>
+                ))
+              )}
+            </Section>
+          )}
           {rows.length > 0 && (
             <Section
               title="Recently added"
@@ -192,7 +197,7 @@ export function Home() {
             >
               <div className="grid grid-cols-[repeat(auto-fill,minmax(8.5rem,1fr))] gap-x-4 gap-y-6">
                 {rows.slice(0, 14).map((r) => (
-                  <PosterCard key={r.id} to={`/library/${r.id}`} src={r.poster_url} title={r.title} type={r.media_type} subtitle={r.year || ''} badge={r.status !== 'available' && <StatusBadge status={r.status} />} />
+                  <PosterCard key={r.id} to={`/library/${r.id}`} src={r.poster_url} title={r.title} type={r.media_type} subtitle={r.year || ''} badge={r.status !== 'available' && <StatusBadge status={r.status} ended={r.series_status === 'ended'} />} />
                 ))}
               </div>
             </Section>

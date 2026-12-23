@@ -13,6 +13,7 @@ import (
 	"github.com/usersaynoso/marrow/internal/config"
 	"github.com/usersaynoso/marrow/internal/db"
 	d "github.com/usersaynoso/marrow/internal/doctor"
+	"github.com/usersaynoso/marrow/internal/download"
 	"github.com/usersaynoso/marrow/internal/logx"
 	"github.com/usersaynoso/marrow/internal/scoring"
 	"github.com/usersaynoso/marrow/internal/storage"
@@ -329,6 +330,11 @@ func (a *App) checkClients(ctx context.Context, network bool) []d.Result {
 			res.Status, res.Message, res.Fix = d.Fail, err.Error(), "Check the address and password, and that the client is running."
 		}
 		out = append(out, res)
+		if err == nil {
+			if note, ok := a.checkWatchFolder(ctx, cl, name, id); ok {
+				out = append(out, note)
+			}
+		}
 	}
 	// A path the client reports must exist as Marrow sees it.
 	maps, _ := a.DB.Rows(ctx, `SELECT local_path FROM remote_path_mappings`)
@@ -438,4 +444,36 @@ func (a *App) SupportBundle(ctx context.Context) []d.File {
 		}},
 		{Name: "logs.txt", Text: logs.String()},
 	}
+}
+
+// checkWatchFolder notes when Marrow cannot read the folder a client keeps
+// its unfinished downloads in. Everything else works without it, so it is
+// a note, never a failure: only watching a download before it has finished
+// needs that folder.
+func (a *App) checkWatchFolder(ctx context.Context, cl download.Client, name string, id int64) (d.Result, bool) {
+	uf, ok := cl.(download.UnfinishedFolder)
+	if !ok {
+		return d.Result{}, false
+	}
+	dir, err := uf.UnfinishedDir(ctx)
+	if err != nil || dir == "" {
+		return d.Result{}, false
+	}
+	var maps [][2]string
+	rows, _ := a.DB.Rows(ctx, `SELECT client_path, local_path FROM remote_path_mappings WHERE download_client_id = ?`, id)
+	for _, m := range rows {
+		from, _ := m["client_path"].(string)
+		to, _ := m["local_path"].(string)
+		maps = append(maps, [2]string{from, to})
+	}
+	here := filepath.FromSlash(download.MapPath(dir, maps))
+	if runtime.GOOS == "windows" {
+		return d.Result{Title: "Watching downloads from " + name, Status: d.Info, Message: "on Windows a download can only be watched once it has finished", Link: "clients"}, true
+	}
+	if fi, err := os.Stat(here); err == nil && fi.IsDir() {
+		return d.Result{}, false
+	}
+	return d.Result{Title: "Watching downloads from " + name, Status: d.Info,
+		Message: "Marrow cannot see the folder " + name + " keeps unfinished downloads in (" + dir + ")",
+		Fix:     "Downloads still import as normal. To watch one before it has finished, share that folder with Marrow or add a path mapping for it.", Link: "clients"}, true
 }

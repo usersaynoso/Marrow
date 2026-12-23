@@ -214,6 +214,29 @@ func (s *Server) portalRoutes() {
 			}
 		},
 	})
+	// Whether the home page shows services at all. Off until an admin asks for it.
+	type portalConfig struct {
+		Enabled bool `json:"enabled"`
+	}
+	const portalKey = "portal"
+	s.handle("GET /api/v1/portal/settings", auth.RoleViewer, func(w http.ResponseWriter, r *http.Request) error {
+		var c portalConfig
+		if _, err := s.Settings.Get(r.Context(), portalKey, &c); err != nil {
+			return err
+		}
+		return ok(w, c)
+	})
+	s.handle("PUT /api/v1/portal/settings", auth.RoleAdmin, func(w http.ResponseWriter, r *http.Request) error {
+		var in portalConfig
+		if err := decode(r, &in); err != nil {
+			return err
+		}
+		if err := s.Settings.Set(r.Context(), portalKey, in); err != nil {
+			return err
+		}
+		s.audit(r, "settings.portal", "", map[string]any{"enabled": in.Enabled})
+		return ok(w, in)
+	})
 	// The portal as a user sees it: only tiles their role may open.
 	s.handle("GET /api/v1/portal", auth.RoleViewer, func(w http.ResponseWriter, r *http.Request) error {
 		rows, err := s.DB.Rows(r.Context(), `SELECT * FROM portal_tiles ORDER BY position, id`)

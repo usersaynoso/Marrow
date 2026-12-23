@@ -229,6 +229,12 @@ function Editor({ initial, onClose }: { initial: Preset | null; onClose: () => v
         </div>
 
         <Toggle checked={p.upgrade_enabled} onChange={(on) => setP({ ...p, upgrade_enabled: on })} label="Keep upgrading" description="Replace a file when a better quality on the list turns up. Off means the first acceptable release is kept." />
+        <Toggle
+          checked={!!tb.smaller_replaces}
+          onChange={(on) => setTB({ smaller_replaces: on })}
+          label="Replace with a smaller copy"
+          description="When you search a title for an upgrade, or pick a release yourself, a copy of the same quality that is at least a fifth smaller takes the file's place. Never done automatically. The old file goes to the trash."
+        />
         {p.upgrade_enabled && p.ladder.length > 1 && (
           <Field label="Stop upgrading at">
             <Select value={Math.min(p.upgrade_cutoff_tier, p.ladder.length - 1)} onChange={(e) => setP({ ...p, upgrade_cutoff_tier: Number(e.target.value) })}>

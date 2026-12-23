@@ -269,7 +269,11 @@ func TestMovieGrabRespectsRateCapAndRecovers(t *testing.T) {
 	if err := r.e.PollQueue(ctx); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, "the replacement grab", func() bool { r.cl.mu.Lock(); defer r.cl.mu.Unlock(); return len(r.cl.added) == 2 })
+	// The grab is recorded after the client has the release, on another
+	// goroutine: wait for the record, not just for the client.
+	waitFor(t, "the replacement grab", func() bool {
+		return r.one(`SELECT COUNT(*) FROM grab_history WHERE event = 'grabbed'`) == "2"
+	})
 	second := r.cl.added[1].Title
 	if second == first || strings.Contains(second, "BIG") {
 		t.Fatalf("replacement was %s", second)

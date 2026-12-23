@@ -1,0 +1,270 @@
+// Package update finds out whether a newer Marrow has been released, and
+// which download suits the computer this one runs on. It only looks: nothing
+// is installed from here.
+package update
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/usersaynoso/marrow/internal/config"
+	"github.com/usersaynoso/marrow/internal/settings"
+)
+
+// SettingsKey is where the update settings live.
+const SettingsKey = "updates"
+
+// Repo is where releases are published.
+const Repo = "usersaynoso/Marrow"
+
+// Image is the Docker image, without a tag.
+const Image = "ghcr.io/usersaynoso/marrow"
+
+// The two channels. Stable takes only releases not marked as a pre-release;
+// beta takes every release.
+const (
+	Stable = "stable"
+	Beta   = "beta"
+)
+
+// Config holds the update settings.
+type Config struct {
+	Channel string `json:"channel"`
+}
+
+// Release is one published version.
+type Release struct {
+	Version    string `json:"version"`
+	Beta       bool   `json:"beta"`
+	Page       string `json:"page"`
+	Published  string `json:"published"`
+	File       string `json:"file"`     // the download for this computer, "" when there is none
+	FileURL    string `json:"file_url"` //
+	FileSize   int64  `json:"file_size"`
+	DockerPull string `json:"docker_pull"` // set when Marrow runs in a container
+}
+
+// Status is what the About page shows.
+type Status struct {
+	Current   string   `json:"current"`
+	Channel   string   `json:"channel"`
+	CheckedAt int64    `json:"checked_at"` // unix seconds, 0 before the first check
+	Latest    *Release `json:"latest"`     // newest release on the channel, nil when it has none
+	Available bool     `json:"available"`  // Latest is newer than Current
+	Error     string   `json:"error"`
+}
+
+// Service checks for releases.
+type Service struct {
+	Settings *settings.Store
+	Runtime  config.Runtime
+	// API is the GitHub API address; tests point it at their own server.
+	API    string
+	Client *http.Client
+
+	mu     sync.Mutex
+	status Status
+}
+
+// Config returns the update settings.
+func (s *Service) Config(ctx context.Context) Config {
+	c := Config{Channel: Stable}
+	_, _ = s.Settings.Get(ctx, SettingsKey, &c)
+	if c.Channel != Beta {
+		c.Channel = Stable
+	}
+	return c
+}
+
+// SaveConfig stores the update settings.
+func (s *Service) SaveConfig(ctx context.Context, c Config) error {
+	if c.Channel != Stable && c.Channel != Beta {
+		return errors.New("the channel is stable or beta")
+	}
+	return s.Settings.Set(ctx, SettingsKey, c)
+}
+
+// Status returns the result of the last check without making a new one.
+func (s *Service) Status(ctx context.Context) Status {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	st := s.status
+	st.Current, st.Channel = s.Runtime.Version, s.Config(ctx).Channel
+	return st
+}
+
+type ghRelease struct {
+	Tag        string `json:"tag_name"`
+	Draft      bool   `json:"draft"`
+	Prerelease bool   `json:"prerelease"`
+	Page       string `json:"html_url"`
+	Published  string `json:"published_at"`
+	Assets     []struct {
+		Name string `json:"name"`
+		URL  string `json:"browser_download_url"`
+		Size int64  `json:"size"`
+	} `json:"assets"`
+}
+
+// Check asks GitHub for the releases and remembers the answer.
+func (s *Service) Check(ctx context.Context) (Status, error) {
+	cfg := s.Config(ctx)
+	st := Status{Current: s.Runtime.Version, Channel: cfg.Channel, CheckedAt: time.Now().Unix()}
+	list, err := s.fetch(ctx)
+	if err != nil {
+		st.Error = err.Error()
+	} else {
+		st.Latest = s.newest(list, cfg.Channel)
+		st.Available = st.Latest != nil && Newer(st.Latest.Version, st.Current)
+	}
+	s.mu.Lock()
+	s.status = st
+	s.mu.Unlock()
+	return st, err
+}
+
+// Job runs Check for the scheduler. Being unable to reach GitHub is not a
+// fault worth retrying hard: the status carries the reason.
+func (s *Service) Job(ctx context.Context) error {
+	_, _ = s.Check(ctx)
+	return nil
+}
+
+func (s *Service) fetch(ctx context.Context) ([]ghRelease, error) {
+	base := s.API
+	if base == "" {
+		base = "https://api.github.com"
+	}
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(base, "/")+"/repos/"+Repo+"/releases?per_page=30", nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Accept", "application/vnd.github+json")
+	req.Header.Set("User-Agent", "Marrow")
+	c := s.Client
+	if c == nil {
+		c = http.DefaultClient
+	}
+	res, err := c.Do(req)
+	if err != nil {
+		return nil, errors.New("could not reach GitHub to look for updates")
+	}
+	defer res.Body.Close()
+	switch {
+	case res.StatusCode == http.StatusForbidden || res.StatusCode == http.StatusTooManyRequests:
+		return nil, errors.New("GitHub is limiting requests from this address; try again in an hour")
+	case res.StatusCode != http.StatusOK:
+		return nil, fmt.Errorf("GitHub answered %d when asked for the releases", res.StatusCode)
+	}
+	var list []ghRelease
+	if err := json.NewDecoder(res.Body).Decode(&list); err != nil {
+		return nil, errors.New("GitHub's list of releases could not be read")
+	}
+	return list, nil
+}
+
+// newest picks the highest version on the channel.
+func (s *Service) newest(list []ghRelease, channel string) *Release {
+	var best *ghRelease
+	for i := range list {
+		r := &list[i]
+		if r.Draft || (channel == Stable && r.Prerelease) {
+			continue
+		}
+		if _, ok := parse(r.Tag); !ok {
+			continue
+		}
+		if best == nil || Newer(r.Tag, best.Tag) {
+			best = r
+		}
+	}
+	if best == nil {
+		return nil
+	}
+	v := strings.TrimPrefix(best.Tag, "v")
+	out := &Release{Version: v, Beta: best.Prerelease, Page: best.Page, Published: best.Published}
+	if s.Runtime.InContainer {
+		out.DockerPull = "docker pull " + Image + ":" + v
+		return out
+	}
+	if want := FileFor(v, s.Runtime.OS, s.Runtime.Arch); want != "" {
+		for _, a := range best.Assets {
+			if a.Name == want {
+				out.File, out.FileURL, out.FileSize = a.Name, a.URL, a.Size
+			}
+		}
+	}
+	return out
+}
+
+// FileFor names the release file for a system, as deploy/packaging/release-files.sh
+// names them. Linux gets the archive: which package suits (.deb, .rpm, .apk)
+// depends on how Marrow was installed, and the release page lists them all.
+func FileFor(version, goos, goarch string) string {
+	p := "Marrow-" + version + "-"
+	switch goos + "/" + goarch {
+	case "darwin/arm64":
+		return p + "macOS-Apple-Silicon.dmg"
+	case "darwin/amd64":
+		return p + "macOS-Intel.dmg"
+	case "windows/amd64":
+		return p + "Windows-64-bit-Setup.exe"
+	case "linux/amd64":
+		return p + "Linux-Intel-AMD-64-bit.tar.gz"
+	case "linux/arm64":
+		return p + "Linux-ARM-64-bit.tar.gz"
+	case "linux/arm":
+		return p + "Linux-ARM-32-bit.tar.gz"
+	}
+	return ""
+}
+
+// parse reads the three numbers of a version. Anything after them ("-dev",
+// "-leo2") is ignored: a local build of 0.1.2 counts as 0.1.2.
+func parse(v string) ([3]int, bool) {
+	var out [3]int
+	v = strings.TrimPrefix(strings.TrimSpace(v), "v")
+	if i := strings.IndexAny(v, "-+"); i >= 0 {
+		v = v[:i]
+	}
+	parts := strings.Split(v, ".")
+	if len(parts) != 3 {
+		return out, false
+	}
+	for i, p := range parts {
+		n, err := strconv.Atoi(p)
+		if err != nil || n < 0 {
+			return out, false
+		}
+		out[i] = n
+	}
+	return out, true
+}
+
+// Newer reports whether version a is later than b. A version that cannot be
+// read is never newer.
+func Newer(a, b string) bool {
+	x, ok := parse(a)
+	if !ok {
+		return false
+	}
+	y, ok := parse(b)
+	if !ok {
+		return true
+	}
+	for i := range x {
+		if x[i] != y[i] {
+			return x[i] > y[i]
+		}
+	}
+	return false
+}

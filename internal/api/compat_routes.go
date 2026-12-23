@@ -20,6 +20,7 @@ import (
 	"path"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/usersaynoso/marrow/internal/auth"
@@ -214,7 +215,44 @@ func (s *Server) compatPreset(ctx context.Context, id int64) *int64 {
 	return nil
 }
 
+// compatPaths lets the Radarr and Sonarr shims answer in any letter case, as
+// the real apps do: Seerr, for one, asks for /qualityProfile.
+func compatPaths(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		low := strings.ToLower(r.URL.Path)
+		if low != r.URL.Path && (strings.HasPrefix(low, "/compat/radarr/") || strings.HasPrefix(low, "/compat/sonarr/")) {
+			r2 := r.Clone(r.Context())
+			r2.URL.Path, r2.URL.RawPath = low, ""
+			r = r2
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// compatID is the title an update names: in the address, or, as the real apps
+// also allow, only in the body.
+func compatID(r *http.Request, body int64) int64 {
+	if v := r.PathValue("id"); v != "" {
+		id, _ := strconv.ParseInt(v, 10, 64)
+		return id
+	}
+	return body
+}
+
+// compatTag is a label a Radarr or Sonarr client made.
+type compatTag struct {
+	ID    int64  `json:"id"`
+	Label string `json:"label"`
+}
+
+var compatTagMu sync.Mutex
+
 func (s *Server) compatRoutes() {
+	// An address the shims do not know is an error, not the web page, whatever
+	// the method.
+	s.handle("/compat/", public, func(w http.ResponseWriter, r *http.Request) error {
+		return arrErr(w, http.StatusNotFound, "NotFound")
+	})
 	for _, app := range []struct{ name, title, version, mediaType string }{
 		{"radarr", "Radarr", "5.14.0.9383", "movie"},
 		{"sonarr", "Sonarr", "4.0.10.2544", "tv"},
@@ -226,7 +264,68 @@ func (s *Server) compatRoutes() {
 				"isProduction": true, "osName": s.Runtime.OS, "isDocker": s.Runtime.InContainer, "branch": "main", "startTime": isoTime(db.Now())})
 		})
 		s.handle("GET "+base+"/health", auth.RoleViewer, func(w http.ResponseWriter, r *http.Request) error { return ok(w, []any{}) })
-		s.handle("GET "+base+"/tag", auth.RoleViewer, func(w http.ResponseWriter, r *http.Request) error { return ok(w, []any{}) })
+		// Tags are kept so that clients which label what they add (Seerr's "tag
+		// requests") can make and find theirs. Marrow does not use them itself.
+		tagsKey := "compat." + app.name + ".tags"
+		tags := func(ctx context.Context) ([]compatTag, error) {
+			list := []compatTag{}
+			_, err := s.Settings.Get(ctx, tagsKey, &list)
+			return list, err
+		}
+		s.handle("GET "+base+"/tag", auth.RoleViewer, func(w http.ResponseWriter, r *http.Request) error {
+			list, err := tags(r.Context())
+			if err != nil {
+				return err
+			}
+			return ok(w, list)
+		})
+		saveTag := func(w http.ResponseWriter, r *http.Request) error {
+			var in compatTag
+			if err := decode(r, &in); err != nil {
+				return arrErr(w, http.StatusBadRequest, "the tag could not be read")
+			}
+			if in.Label = strings.ToLower(strings.TrimSpace(in.Label)); in.Label == "" {
+				return arrErr(w, http.StatusBadRequest, "label is required")
+			}
+			compatTagMu.Lock()
+			defer compatTagMu.Unlock()
+			list, err := tags(r.Context())
+			if err != nil {
+				return err
+			}
+			code := http.StatusAccepted
+			if r.Method == http.MethodPost {
+				code, in.ID = http.StatusCreated, 1
+				for _, t := range list {
+					if t.Label == in.Label { // the same label is the same tag
+						writeJSON(w, code, t)
+						return nil
+					}
+					in.ID = max(in.ID, t.ID+1)
+				}
+				list = append(list, in)
+			} else {
+				in.ID = compatID(r, in.ID)
+				at := -1
+				for i, t := range list {
+					if t.ID == in.ID {
+						at = i
+					}
+				}
+				if at < 0 {
+					return arrErr(w, http.StatusNotFound, "NotFound")
+				}
+				list[at] = in
+			}
+			if err := s.Settings.Set(r.Context(), tagsKey, list); err != nil {
+				return err
+			}
+			writeJSON(w, code, in)
+			return nil
+		}
+		s.handle("POST "+base+"/tag", auth.RoleEditor, saveTag)
+		s.handle("PUT "+base+"/tag", auth.RoleEditor, saveTag)
+		s.handle("PUT "+base+"/tag/{id}", auth.RoleEditor, saveTag)
 		s.handle("GET "+base+"/qualityprofile", auth.RoleViewer, func(w http.ResponseWriter, r *http.Request) error {
 			list, err := s.Presets.List(r.Context())
 			if err != nil {
@@ -284,9 +383,10 @@ func (s *Server) compatRoutes() {
 		})
 		s.handle("POST "+base+"/command", auth.RoleEditor, func(w http.ResponseWriter, r *http.Request) error {
 			var in struct {
-				Name     string  `json:"name"`
-				MovieIDs []int64 `json:"movieIds"`
-				SeriesID int64   `json:"seriesId"`
+				Name       string  `json:"name"`
+				MovieIDs   []int64 `json:"movieIds"`
+				SeriesID   int64   `json:"seriesId"`
+				EpisodeIDs []int64 `json:"episodeIds"`
 			}
 			if err := decode(r, &in); err != nil {
 				return arrErr(w, http.StatusBadRequest, "the command could not be read")
@@ -294,6 +394,13 @@ func (s *Server) compatRoutes() {
 			ids := in.MovieIDs
 			if in.SeriesID > 0 {
 				ids = append(ids, in.SeriesID)
+			}
+			// An episode search names episodes, not their series.
+			for _, ep := range in.EpisodeIDs {
+				var series int64
+				if s.DB.QueryRowContext(r.Context(), `SELECT media_item_id FROM episodes WHERE id = ?`, ep).Scan(&series) == nil {
+					ids = append(ids, series)
+				}
 			}
 			switch in.Name {
 			case "MoviesSearch", "SeriesSearch", "SeasonSearch", "EpisodeSearch", "MissingMoviesSearch", "MissingEpisodeSearch":
@@ -304,6 +411,7 @@ func (s *Server) compatRoutes() {
 				}
 			case "RefreshMovie", "RefreshSeries", "RescanMovie", "RescanSeries":
 				_ = s.Sched.Trigger("metadata.refresh")
+				_ = s.Sched.Trigger("files.verify")
 			}
 			now := isoTime(db.Now())
 			writeJSON(w, http.StatusCreated, map[string]any{"id": db.Now(), "name": in.Name, "commandName": in.Name, "status": "queued", "queued": now, "started": now, "trigger": "manual"})
@@ -439,30 +547,39 @@ func (s *Server) radarrRoutes() {
 		writeJSON(w, http.StatusCreated, m)
 		return nil
 	})
-	s.handle("PUT "+base+"/movie/{id}", auth.RoleEditor, func(w http.ResponseWriter, r *http.Request) error {
-		id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	updateMovie := func(w http.ResponseWriter, r *http.Request) error {
 		var in struct {
+			ID        int64 `json:"id"`
 			Monitored *bool `json:"monitored"`
 			Profile   int64 `json:"qualityProfileId"`
 		}
 		if err := decode(r, &in); err != nil {
 			return arrErr(w, http.StatusBadRequest, "the movie could not be read")
 		}
+		id := compatID(r, in.ID)
 		ctx := r.Context()
-		if in.Monitored != nil {
-			_, _ = s.DB.ExecContext(ctx, `UPDATE media_items SET monitored = ?, updated_at = ? WHERE id = ? AND media_type = 'movie'`, *in.Monitored, db.Now(), id)
-		}
-		if p := s.compatPreset(ctx, in.Profile); p != nil {
-			_, _ = s.DB.ExecContext(ctx, `UPDATE media_items SET preset_id = ? WHERE id = ? AND media_type = 'movie'`, *p, id)
-		}
-		_ = s.Library.RecomputeStatus(ctx, id)
-		m, found := one(ctx, id)
-		if !found {
+		if _, found := one(ctx, id); !found {
 			return arrErr(w, http.StatusNotFound, "NotFound")
 		}
+		if in.Monitored != nil {
+			if _, err := s.DB.ExecContext(ctx, `UPDATE media_items SET monitored = ?, updated_at = ? WHERE id = ? AND media_type = 'movie'`, *in.Monitored, db.Now(), id); err != nil {
+				return err
+			}
+		}
+		if p := s.compatPreset(ctx, in.Profile); p != nil {
+			if _, err := s.DB.ExecContext(ctx, `UPDATE media_items SET preset_id = ? WHERE id = ? AND media_type = 'movie'`, *p, id); err != nil {
+				return err
+			}
+		}
+		if err := s.Library.RecomputeStatus(ctx, id); err != nil {
+			return err
+		}
+		m, _ := one(ctx, id)
 		writeJSON(w, http.StatusAccepted, m)
 		return nil
-	})
+	}
+	s.handle("PUT "+base+"/movie", auth.RoleEditor, updateMovie)
+	s.handle("PUT "+base+"/movie/{id}", auth.RoleEditor, updateMovie)
 	s.handle("DELETE "+base+"/movie/{id}", auth.RoleEditor, s.compatDelete("movie"))
 }
 
@@ -503,13 +620,20 @@ func (s *Server) sonarrRoutes() {
 		Number    int  `json:"seasonNumber"`
 		Monitored bool `json:"monitored"`
 	}
-	applySeasons := func(ctx context.Context, id int64, seasons []seasonIn) {
+	// Only a season whose switch changed is touched, as in Sonarr: clients send
+	// every season back, and re-applying one would undo the episodes chosen
+	// one by one inside it.
+	applySeasons := func(ctx context.Context, id int64, seasons []seasonIn) error {
 		for _, sn := range seasons {
-			if sn.Number == 0 {
+			var on bool
+			if sn.Number == 0 || s.DB.QueryRowContext(ctx, `SELECT monitored FROM seasons WHERE media_item_id = ? AND season_number = ?`, id, sn.Number).Scan(&on) != nil || on == sn.Monitored {
 				continue
 			}
-			_ = s.Library.SetSeasonMonitored(ctx, id, sn.Number, sn.Monitored)
+			if err := s.Library.SetSeasonMonitored(ctx, id, sn.Number, sn.Monitored); err != nil {
+				return err
+			}
 		}
+		return nil
 	}
 	s.handle("GET "+base+"/series", auth.RoleViewer, func(w http.ResponseWriter, r *http.Request) error {
 		where, args := "", []any{}
@@ -620,9 +744,9 @@ func (s *Server) sonarrRoutes() {
 		writeJSON(w, http.StatusCreated, m)
 		return nil
 	})
-	s.handle("PUT "+base+"/series/{id}", auth.RoleEditor, func(w http.ResponseWriter, r *http.Request) error {
-		id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	updateSeries := func(w http.ResponseWriter, r *http.Request) error {
 		var in struct {
+			ID        int64      `json:"id"`
 			Monitored *bool      `json:"monitored"`
 			Profile   int64      `json:"qualityProfileId"`
 			Seasons   []seasonIn `json:"seasons"`
@@ -630,23 +754,92 @@ func (s *Server) sonarrRoutes() {
 		if err := decode(r, &in); err != nil {
 			return arrErr(w, http.StatusBadRequest, "the series could not be read")
 		}
+		id := compatID(r, in.ID)
 		ctx := r.Context()
 		if _, found := one(ctx, id); !found {
 			return arrErr(w, http.StatusNotFound, "NotFound")
 		}
 		if in.Monitored != nil {
-			_, _ = s.DB.ExecContext(ctx, `UPDATE media_items SET monitored = ?, updated_at = ? WHERE id = ? AND media_type = 'tv'`, *in.Monitored, db.Now(), id)
+			if _, err := s.DB.ExecContext(ctx, `UPDATE media_items SET monitored = ?, updated_at = ? WHERE id = ? AND media_type = 'tv'`, *in.Monitored, db.Now(), id); err != nil {
+				return err
+			}
 		}
 		if p := s.compatPreset(ctx, in.Profile); p != nil {
-			_, _ = s.DB.ExecContext(ctx, `UPDATE media_items SET preset_id = ? WHERE id = ? AND media_type = 'tv'`, *p, id)
+			if _, err := s.DB.ExecContext(ctx, `UPDATE media_items SET preset_id = ? WHERE id = ? AND media_type = 'tv'`, *p, id); err != nil {
+				return err
+			}
 		}
-		applySeasons(ctx, id, in.Seasons)
-		_ = s.Library.RecomputeStatus(ctx, id)
+		if err := applySeasons(ctx, id, in.Seasons); err != nil {
+			return err
+		}
+		if err := s.Library.RecomputeStatus(ctx, id); err != nil {
+			return err
+		}
 		m, _ := one(ctx, id)
 		writeJSON(w, http.StatusAccepted, m)
 		return nil
-	})
+	}
+	s.handle("PUT "+base+"/series", auth.RoleEditor, updateSeries)
+	s.handle("PUT "+base+"/series/{id}", auth.RoleEditor, updateSeries)
 	s.handle("DELETE "+base+"/series/{id}", auth.RoleEditor, s.compatDelete("tv"))
+	s.handle("GET "+base+"/episode", auth.RoleViewer, func(w http.ResponseWriter, r *http.Request) error {
+		id, _ := strconv.ParseInt(r.URL.Query().Get("seriesId"), 10, 64)
+		if id <= 0 {
+			return arrErr(w, http.StatusBadRequest, "seriesId is required")
+		}
+		rows, err := s.DB.QueryContext(r.Context(), `SELECT id, season_number, episode_number, title, overview, air_date, monitored, status FROM episodes WHERE media_item_id = ? ORDER BY season_number, episode_number`, id)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		out := []map[string]any{}
+		for rows.Next() {
+			var epID int64
+			var season, number int
+			var title, overview, air, status string
+			var mon bool
+			if err := rows.Scan(&epID, &season, &number, &title, &overview, &air, &mon, &status); err != nil {
+				return err
+			}
+			m := map[string]any{"id": epID, "seriesId": id, "seasonNumber": season, "episodeNumber": number, "title": title, "overview": overview, "monitored": mon, "hasFile": status == "available"}
+			if len(air) >= 10 {
+				m["airDate"], m["airDateUtc"] = air[:10], air[:10]+"T00:00:00Z"
+			}
+			out = append(out, m)
+		}
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		return ok(w, out)
+	})
+	s.handle("PUT "+base+"/episode/monitor", auth.RoleEditor, func(w http.ResponseWriter, r *http.Request) error {
+		var in struct {
+			IDs       []int64 `json:"episodeIds"`
+			Monitored bool    `json:"monitored"`
+		}
+		if err := decode(r, &in); err != nil || len(in.IDs) == 0 {
+			return arrErr(w, http.StatusBadRequest, "episodeIds is required")
+		}
+		ctx := r.Context()
+		bySeries := map[int64][]int64{}
+		for _, id := range in.IDs {
+			var series int64
+			if s.DB.QueryRowContext(ctx, `SELECT media_item_id FROM episodes WHERE id = ?`, id).Scan(&series) == nil {
+				bySeries[series] = append(bySeries[series], id)
+			}
+		}
+		out := []map[string]any{}
+		for series, ids := range bySeries {
+			if err := s.Library.SetEpisodesMonitored(ctx, series, ids, in.Monitored); err != nil {
+				return err
+			}
+			for _, id := range ids {
+				out = append(out, map[string]any{"id": id, "seriesId": series, "monitored": in.Monitored})
+			}
+		}
+		writeJSON(w, http.StatusAccepted, out)
+		return nil
+	})
 }
 
 // ---------------------------------------------------------------- Overseerr

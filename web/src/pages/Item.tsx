@@ -22,6 +22,21 @@ export type ItemSlots = {
 }
 export const itemSlots: ItemSlots = {}
 
+
+/**
+ * What is really being monitored. The mode is only what was chosen when the series was added:
+ * episodes switched on or off since (by hand, or copied from Sonarr) are what counts.
+ */
+export function monitoringLabel(mode: string, specials: boolean, seasons: Season[], ended: boolean) {
+  const eps = seasons.filter((s) => specials || s.season_number > 0).flatMap((s) => s.episodes)
+  const on = eps.filter((e) => e.monitored).length
+  // These modes switch on episodes that are announced later; a series that has ended will have none.
+  const newOnes = !ended && ['all', 'future', 'missing', 'latest_season'].includes(mode)
+  if (eps.length > 0 && on === 0) return newOnes ? 'New episodes only' : 'Nothing'
+  if ((mode === 'all' && on < eps.length) || (mode === 'none' && on > 0)) return `${on} of ${eps.length} episodes`
+  return monitorModeNames[mode] ?? mode
+}
+
 function episodeCode(e: Episode, ordering: string) {
   if (ordering === 'absolute' && e.absolute_number) return `#${e.absolute_number}`
   if (ordering === 'dvd' && e.dvd_season != null && e.dvd_episode != null) return `S${pad2(e.dvd_season)}E${pad2(e.dvd_episode)}`
@@ -243,7 +258,7 @@ export function Item() {
           <Poster src={it.poster_url} title={it.title} type={it.media_type} className="w-36 shrink-0 self-start shadow-xl sm:w-44" />
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-2">
-              <StatusBadge status={it.status} />
+              <StatusBadge status={it.status} ended={it.series_status === 'ended'} />
               {!it.monitored && <Badge>Not monitored</Badge>}
             </div>
             <h1 className="mt-2 text-3xl font-semibold tracking-tight text-balance">{it.title}</h1>
@@ -271,7 +286,7 @@ export function Item() {
               {tv && (
                 <div>
                   <dt className="text-muted">Monitoring</dt>
-                  <dd className="font-medium">{monitorModeNames[it.monitor_mode] ?? it.monitor_mode}</dd>
+                  <dd className="font-medium">{monitoringLabel(it.monitor_mode, it.specials_enabled, d.seasons, it.series_status === 'ended')}</dd>
                 </div>
               )}
             </dl>

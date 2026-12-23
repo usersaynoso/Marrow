@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "marrow",
+      "runtimeExecutable": "sh",
+      "runtimeArgs": ["-c", "MARROW_DATA_DIR=./data MARROW_ADDR=127.0.0.1:7373 ./bin/marrow"],
+      "port": 7373
+    }
+  ]
+}

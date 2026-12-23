@@ -35,6 +35,9 @@ type Config struct {
 	// TrashDays is how long deleted and replaced files are kept. 0 deletes
 	// at once.
 	TrashDays int `json:"trash_days"`
+	// UnmonitorDeleted stops monitoring a film or episode whose file was
+	// deleted outside Marrow, so it is not fetched again.
+	UnmonitorDeleted bool `json:"unmonitor_deleted"`
 }
 
 // DefaultConfig keeps deleted files for a week.
@@ -375,6 +378,105 @@ func (s *Service) Trash(ctx context.Context, fileID int64, reason string) error 
 		s.OnRemoved(ctx, l.BackendID, path.Dir(l.Key))
 	}
 	return nil
+}
+
+// Verify looks for library files that have gone from disk (deleted in a file
+// manager or on the server, not through Marrow) and forgets them, so their
+// titles stop counting as available. It returns how many were forgotten.
+//
+// An unplugged or unmounted disk looks like an empty or missing folder, so a
+// file is only believed gone when its library folder is there and has
+// something in it. Anything less certain is left alone.
+func (s *Service) Verify(ctx context.Context) (int, error) {
+	rows, err := s.DB.QueryContext(ctx, `SELECT f.id, f.media_item_id, f.episode_id, f.storage_backend_id, f.storage_key, m.root_path, m.title
+		FROM media_files f JOIN media_items m ON m.id = f.media_item_id WHERE f.trashed_at IS NULL ORDER BY f.id`)
+	if err != nil {
+		return 0, err
+	}
+	type file struct {
+		id, item, backend int64
+		episode           sql.NullInt64
+		key, root, title  string
+	}
+	var all []file
+	for rows.Next() {
+		var f file
+		var backend sql.NullInt64
+		if err := rows.Scan(&f.id, &f.item, &f.episode, &backend, &f.key, &f.root, &f.title); err != nil {
+			rows.Close()
+			return 0, err
+		}
+		f.backend = backend.Int64
+		all = append(all, f)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return 0, err
+	}
+
+	type place struct {
+		backend int64
+		root    string
+	}
+	present := map[place]bool{}
+	cfg := s.Config(ctx)
+	gone := 0
+	touched := map[int64]bool{}
+	for _, f := range all {
+		if ctx.Err() != nil {
+			return gone, ctx.Err()
+		}
+		root := strings.TrimRight(f.root, "/")
+		if root == "" || !strings.HasPrefix(f.key, root+"/") {
+			continue
+		}
+		b, _, err := s.Store.Get(ctx, f.backend)
+		if err != nil {
+			continue
+		}
+		at := place{f.backend, root}
+		ok, seen := present[at]
+		if !seen {
+			list, err := b.List(ctx, root)
+			ok = err == nil && len(list) > 0
+			present[at] = ok
+			if !ok {
+				s.Log.Warn("library folder is empty or cannot be read, so its files were not checked", "folder", root)
+			}
+		}
+		if !ok {
+			continue
+		}
+		if _, err := b.Stat(ctx, f.key); !errors.Is(err, storage.ErrNotFound) {
+			continue
+		}
+		if _, err := s.DB.ExecContext(ctx, `DELETE FROM media_files WHERE id = ?`, f.id); err != nil {
+			return gone, err
+		}
+		gone++
+		touched[f.item] = true
+		s.Log.Info("a library file has gone from disk", "title", f.title, "file", path.Base(f.key))
+		if cfg.UnmonitorDeleted {
+			if f.episode.Valid {
+				_, _ = s.DB.ExecContext(ctx, `UPDATE episodes SET monitored = 0 WHERE id = ?`, f.episode.Int64)
+			} else {
+				_, _ = s.DB.ExecContext(ctx, `UPDATE media_items SET monitored = 0 WHERE id = ?`, f.item)
+			}
+		}
+		if s.OnRemoved != nil {
+			s.OnRemoved(ctx, f.backend, path.Dir(f.key))
+		}
+	}
+	for item := range touched {
+		s.changed(ctx, item)
+	}
+	return gone, nil
+}
+
+// VerifyJob runs Verify for the scheduler.
+func (s *Service) VerifyJob(ctx context.Context) error {
+	_, err := s.Verify(ctx)
+	return err
 }
 
 // tidy removes folders left empty, up to but not including the root.

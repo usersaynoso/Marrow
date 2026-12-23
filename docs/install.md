@@ -26,6 +26,7 @@ docker run -d --name marrow -p 7373:7373 -v ./config:/config -v /path/to/data:/d
 
 - `/config` holds everything Marrow needs to keep. Back it up.
 - Mount your library and your download client's folder under **one** parent (`/data` above), and give the download client the same mount. Finished torrents are hardlinked into the library, which only works within one filesystem and one mount. If they are separate mounts, Marrow copies instead: it works, but uses twice the space while the torrent seeds.
+- To watch a download before it has finished (see [Watching a download before it has finished](watching.md)), Marrow must also be able to read the folder your download client keeps *unfinished* downloads in. Sharing only the finished folder is enough for importing, but not for that. Putting both under the one parent above takes care of it.
 - The container runs as user 1000. Use `--user` (or `PUID` and `PGID` with the compose file) to match the owner of your media.
 - The image includes ffmpeg and cloudflared, for linux/amd64 and linux/arm64.
 

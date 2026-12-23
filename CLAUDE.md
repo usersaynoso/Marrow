@@ -17,3 +17,4 @@ Read [docs/releasing.md](docs/releasing.md) before any release. In short:
 - Never run a built `marrow` binary from the project folder to "check" it: it starts a server on the real `./data`. Use a copy of the data folder and another port (`MARROW_DATA_DIR`, `MARROW_ADDR`).
 - The desktop app (`marrow desktop`: tray icon, start at sign-in) lives in `internal/desktop`. The Mac menu bar icon needs cgo, so the real Mac app is only built on a Mac (`make mac-app`, which the Release workflow runs on a Mac runner); a Mac binary cross-compiled from Linux has no icon.
 - User-facing text is plain British English, with no em dashes.
+- **Credits.** Every AI agent that works on Marrow is named under Settings, About, Credits. The list is `agents` in `web/src/lib/credits.ts`. Before you finish any piece of work, check your own model is on it (full name, then maker, such as `Claude Fable 5.2 (Anthropic)`) and add it if not. Never remove a name.

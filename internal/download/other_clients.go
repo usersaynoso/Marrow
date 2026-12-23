@@ -483,6 +483,10 @@ type nzbget struct{ base }
 
 func (n *nzbget) Protocol() string { return "usenet" }
 
+// LeavesData reports that Remove does not clear a finished job's folder:
+// NZBGet only deletes the folder of a job that failed.
+func (n *nzbget) LeavesData() bool { return true }
+
 func (n *nzbget) rpc(ctx context.Context, method string, params []any, out any) error {
 	if params == nil {
 		params = []any{}

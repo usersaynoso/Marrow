@@ -51,7 +51,8 @@ type episode struct {
 	Runtime   int
 	Monitored bool
 	Status    string
-	Tier      *int // tier of the file on disk
+	Tier      *int  // tier of the file on disk
+	Size      int64 // bytes on disk, all its files together
 	InQueue   bool
 }
 
@@ -90,7 +91,8 @@ func (e *Engine) preset(ctx context.Context, it *item) (*scoring.Preset, error) 
 
 func (e *Engine) loadEpisodes(ctx context.Context, itemID int64) ([]*episode, error) {
 	rows, err := e.DB.QueryContext(ctx, `SELECT e.id, e.season_number, e.episode_number, e.dvd_season, e.dvd_episode, e.absolute_number, e.air_date, e.runtime_seconds, e.monitored, e.status,
-		(SELECT MAX(f.quality_tier) FROM media_files f WHERE f.episode_id = e.id AND f.trashed_at IS NULL)
+		(SELECT MAX(f.quality_tier) FROM media_files f WHERE f.episode_id = e.id AND f.trashed_at IS NULL),
+		(SELECT COALESCE(SUM(f.size_bytes), 0) FROM media_files f WHERE f.episode_id = e.id AND f.trashed_at IS NULL)
 		FROM episodes e WHERE e.media_item_id = ? ORDER BY e.season_number, e.episode_number`, itemID)
 	if err != nil {
 		return nil, err
@@ -101,7 +103,7 @@ func (e *Engine) loadEpisodes(ctx context.Context, itemID int64) ([]*episode, er
 	for rows.Next() {
 		ep := &episode{}
 		var tier sql.NullInt64
-		if err := rows.Scan(&ep.ID, &ep.Season, &ep.Number, &ep.DVDSeason, &ep.DVDNumber, &ep.Absolute, &ep.AirDate, &ep.Runtime, &ep.Monitored, &ep.Status, &tier); err != nil {
+		if err := rows.Scan(&ep.ID, &ep.Season, &ep.Number, &ep.DVDSeason, &ep.DVDNumber, &ep.Absolute, &ep.AirDate, &ep.Runtime, &ep.Monitored, &ep.Status, &tier, &ep.Size); err != nil {
 			return nil, err
 		}
 		if tier.Valid {
@@ -241,16 +243,20 @@ func blocked(set map[string]bool, r *indexer.Result) bool {
 
 // evaluate turns raw results into candidates for a movie, or for the given
 // TV episodes (want). Results for other things are dropped.
-func (e *Engine) evaluate(ctx context.Context, it *item, p *scoring.Preset, eps []*episode, want map[int64]bool, results []indexer.Result, cfg Config) ([]Candidate, error) {
+//
+// byHand says someone asked for this search: only then may a preset's
+// "replace with a smaller copy" apply.
+func (e *Engine) evaluate(ctx context.Context, it *item, p *scoring.Preset, eps []*episode, want map[int64]bool, results []indexer.Result, cfg Config, byHand bool) ([]Candidate, error) {
 	blocks, err := e.blockset(ctx, it.ID)
 	if err != nil {
 		return nil, err
 	}
 	now := e.Now()
 	var movieTier *int
+	var movieBytes int64
 	if it.MediaType == "movie" {
 		var t sql.NullInt64
-		_ = e.DB.QueryRowContext(ctx, `SELECT MAX(quality_tier) FROM media_files WHERE media_item_id = ? AND trashed_at IS NULL`, it.ID).Scan(&t)
+		_ = e.DB.QueryRowContext(ctx, `SELECT MAX(quality_tier), COALESCE(SUM(size_bytes), 0) FROM media_files WHERE media_item_id = ? AND trashed_at IS NULL`, it.ID).Scan(&t, &movieBytes)
 		if t.Valid {
 			v := int(t.Int64)
 			movieTier = &v
@@ -268,7 +274,7 @@ func (e *Engine) evaluate(ctx context.Context, it *item, p *scoring.Preset, eps 
 		if !it.titleOK(rel) {
 			continue
 		}
-		sctx := scoring.Context{OriginalLanguage: it.Language, HomeReleaseDate: it.HomeDate, UsenetRetentionDays: cfg.UsenetRetentionDays, Now: now}
+		sctx := scoring.Context{OriginalLanguage: it.Language, HomeReleaseDate: it.HomeDate, UsenetRetentionDays: cfg.UsenetRetentionDays, Now: now, AllowSmaller: byHand}
 		c := Candidate{Result: r, Parsed: rel, EpisodeIDs: []int64{}}
 		var extra []string
 		if it.MediaType == "movie" {
@@ -281,7 +287,7 @@ func (e *Engine) evaluate(ctx context.Context, it *item, p *scoring.Preset, eps 
 			if r.IMDBID != "" && it.IMDBID != "" && r.IMDBID != it.IMDBID {
 				continue
 			}
-			sctx.RuntimeSeconds, sctx.CurrentTier = it.Runtime, movieTier
+			sctx.RuntimeSeconds, sctx.CurrentTier, sctx.CurrentBytes = it.Runtime, movieTier, movieBytes
 		} else {
 			matched := it.episodesFor(rel, eps)
 			if len(matched) == 0 {
@@ -289,6 +295,7 @@ func (e *Engine) evaluate(ctx context.Context, it *item, p *scoring.Preset, eps 
 			}
 			wanted := 0
 			var minTier *int
+			var held int64
 			allHave := true
 			for _, ep := range matched {
 				c.EpisodeIDs = append(c.EpisodeIDs, ep.ID)
@@ -300,6 +307,7 @@ func (e *Engine) evaluate(ctx context.Context, it *item, p *scoring.Preset, eps 
 					run = 45 * 60
 				}
 				sctx.RuntimeSeconds += run
+				held += ep.Size
 				if want == nil || want[ep.ID] {
 					wanted++
 				}
@@ -316,7 +324,7 @@ func (e *Engine) evaluate(ctx context.Context, it *item, p *scoring.Preset, eps 
 				continue
 			}
 			if allHave {
-				sctx.CurrentTier = minTier
+				sctx.CurrentTier, sctx.CurrentBytes = minTier, held
 			}
 		}
 		sc := &scoring.Candidate{Title: r.Title, Release: rel, SizeBytes: r.SizeBytes, Protocol: r.Protocol, Seeders: r.Seeders, Leechers: r.Leechers, AgeHours: r.AgeHours(now), Grabs: r.Grabs, Passworded: r.Passworded, Priority: r.Priority}
@@ -407,7 +415,7 @@ func (e *Engine) Candidates(ctx context.Context, t Target) ([]Candidate, []strin
 	if err != nil {
 		return nil, warnings, err
 	}
-	cands, err := e.evaluate(ctx, it, p, eps, want, results, cfg)
+	cands, err := e.evaluate(ctx, it, p, eps, want, results, cfg, true)
 	return cands, warnings, err
 }
 
@@ -524,6 +532,17 @@ const maxEpisodeSearches = 40
 // release for each piece. upgrades also looks for better copies of what is
 // already there.
 func (e *Engine) SearchItem(ctx context.Context, itemID int64, upgrades bool) (*Outcome, error) {
+	return e.searchItem(ctx, itemID, upgrades, false)
+}
+
+// SearchForBetter is SearchItem with upgrades, asked for by hand for one
+// title: where its preset allows, a much smaller copy of the same quality
+// also counts as better.
+func (e *Engine) SearchForBetter(ctx context.Context, itemID int64) (*Outcome, error) {
+	return e.searchItem(ctx, itemID, true, true)
+}
+
+func (e *Engine) searchItem(ctx context.Context, itemID int64, upgrades, byHand bool) (*Outcome, error) {
 	unlock := e.lockItem(itemID)
 	defer unlock()
 	out := &Outcome{Grabbed: []string{}, Warnings: []string{}}
@@ -561,7 +580,7 @@ func (e *Engine) SearchItem(ctx context.Context, itemID int64, upgrades bool) (*
 			return out, err
 		}
 		out.Searched = 1
-		cands, err := e.evaluate(ctx, it, p, nil, nil, results, cfg)
+		cands, err := e.evaluate(ctx, it, p, nil, nil, results, cfg, byHand)
 		if err != nil {
 			return out, err
 		}
@@ -583,7 +602,7 @@ func (e *Engine) SearchItem(ctx context.Context, itemID int64, upgrades bool) (*
 		if ep.Tier == nil {
 			return true
 		}
-		return upgrades && p.UpgradeEnabled && !p.CutoffMet(*ep.Tier)
+		return upgrades && ((p.UpgradeEnabled && !p.CutoffMet(*ep.Tier)) || (byHand && p.TieBreakers.SmallerReplaces))
 	}
 	bySeason := map[int][]*episode{}
 	var seasons []int
@@ -625,7 +644,7 @@ func (e *Engine) SearchItem(ctx context.Context, itemID int64, upgrades bool) (*
 				return out, err
 			}
 			out.Searched++
-			cands, err := e.evaluate(ctx, it, p, eps, want, results, cfg)
+			cands, err := e.evaluate(ctx, it, p, eps, want, results, cfg, byHand)
 			if err != nil {
 				return out, err
 			}
@@ -673,7 +692,7 @@ func (e *Engine) SearchItem(ctx context.Context, itemID int64, upgrades bool) (*
 				return out, err
 			}
 			out.Searched++
-			cands, err := e.evaluate(ctx, it, p, eps, map[int64]bool{ep.ID: true}, results, cfg)
+			cands, err := e.evaluate(ctx, it, p, eps, map[int64]bool{ep.ID: true}, results, cfg, byHand)
 			if err != nil {
 				return out, err
 			}

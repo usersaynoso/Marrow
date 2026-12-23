@@ -1,9 +1,14 @@
+import { agents } from '@/lib/credits'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { Copy, Download, ExternalLink, RefreshCw } from 'lucide-react'
+import { useEffect } from 'react'
 
 import { api, errorMessage } from '@/lib/api'
+import { copyText } from '@/lib/clipboard'
+import { fmtAgo, fmtBytes } from '@/lib/format'
 import { useMe, useRuntime } from '@/lib/session'
 import { useTheme } from '@/lib/theme'
-import { ErrorNote, Panel, Section, Spinner, Toggle } from '@/ui/kit'
+import { Badge, Button, ErrorNote, Field, Note, Panel, Section, Select, Spinner, Toggle } from '@/ui/kit'
 import { notify } from '@/ui/toast'
 
 const kindName: Record<string, string> = { docker: 'Docker container', podman: 'Podman container', kubernetes: 'Kubernetes pod', lxc: 'LXC container', bare: 'Installed on the host' }
@@ -72,6 +77,97 @@ function ThisComputer({ os }: { os: string }) {
   )
 }
 
+type Release = { version: string; beta: boolean; page: string; published: string; file: string; file_url: string; file_size: number; docker_pull: string }
+type UpdateStatus = { current: string; channel: 'stable' | 'beta'; checked_at: number; latest: Release | null; available: boolean; error: string }
+
+/** Whether a newer Marrow is out, on the channel the admin chose, and how to get it on this computer. */
+function Updates() {
+  const qc = useQueryClient()
+  const q = useQuery({ queryKey: ['updates'], queryFn: () => api.get<UpdateStatus>('/updates') })
+  const done = (d: UpdateStatus) => qc.setQueryData(['updates'], d)
+  const check = useMutation({ mutationFn: () => api.post<UpdateStatus>('/updates/check'), onSuccess: done, onError: (e) => notify.error('Could not check', errorMessage(e)) })
+  const channel = useMutation({ mutationFn: (c: string) => api.put<UpdateStatus>('/updates', { channel: c }), onSuccess: done, onError: (e) => notify.error('Could not save', errorMessage(e)) })
+  // Nothing has been looked up since Marrow started: look once, now that someone is asking.
+  const never = q.data?.checked_at === 0
+  const { mutate: checkNow, isPending, isIdle } = check
+  useEffect(() => {
+    if (never && isIdle) checkNow()
+  }, [never, isIdle, checkNow])
+  const d = q.data
+  const busy = isPending || channel.isPending
+  const r = d?.latest
+  return (
+    <Section title="Updates" description="Marrow looks for a newer release twice a day. It tells you; it does not install anything by itself.">
+      <Panel className="space-y-4 p-5">
+        {!d ? (
+          q.error ? (
+            <ErrorNote>{errorMessage(q.error)}</ErrorNote>
+          ) : (
+            <Spinner />
+          )
+        ) : (
+          <>
+            <div className="flex flex-wrap items-end gap-3">
+              <Field label="Releases to follow" hint={d.channel === 'beta' ? 'Every release, as soon as it is out, including ones still being tested.' : 'Only releases marked as finished. Slower, steadier.'} className="min-w-56 flex-1">
+                <Select value={d.channel} disabled={busy} onChange={(e) => channel.mutate(e.target.value)}>
+                  <option value="stable">Stable</option>
+                  <option value="beta">Beta</option>
+                </Select>
+              </Field>
+              <Button icon={<RefreshCw />} loading={isPending} disabled={busy} onClick={() => checkNow()}>
+                Check now
+              </Button>
+            </div>
+            {d.error ? (
+              <Note tone="warn">{d.error}.</Note>
+            ) : d.checked_at === 0 ? (
+              <p className="text-sm text-muted">Checking…</p>
+            ) : d.available && r ? (
+              <div className="space-y-3">
+                <p className="flex flex-wrap items-center gap-2 text-sm font-medium">
+                  Marrow {r.version} is out. You have {d.current}.{r.beta && <Badge tone="warn">Beta</Badge>}
+                </p>
+                {r.docker_pull ? (
+                  <>
+                    <p className="text-[13px] text-muted">Marrow runs in a container here, so it cannot replace itself. On the machine that runs it, fetch the new image, then start the container again from it:</p>
+                    <div className="flex items-center gap-2">
+                      <pre className="min-w-0 flex-1 overflow-x-auto rounded-xl bg-raised p-3 font-mono text-[13px]">{r.docker_pull}</pre>
+                      <Button icon={<Copy />} onClick={() => void copyText(r.docker_pull).then((copied) => (copied ? notify.success('Copied') : notify.error('Could not copy', 'Select the command and copy it by hand.')))}>
+                        Copy
+                      </Button>
+                    </div>
+                  </>
+                ) : r.file_url ? (
+                  <p className="text-[13px] text-muted">
+                    {r.file} ({fmtBytes(r.file_size)}) is the download for this computer. Open it and install over the top; your library and settings stay as they are.
+                  </p>
+                ) : (
+                  <p className="text-[13px] text-muted">This release has no ready-made download for this computer. The release page lists every file.</p>
+                )}
+                <div className="flex flex-wrap gap-2.5">
+                  {r.file_url && (
+                    <a href={r.file_url} rel="noreferrer">
+                      <Button variant="primary" icon={<Download />}>
+                        Download {r.version}
+                      </Button>
+                    </a>
+                  )}
+                  <a href={r.page} target="_blank" rel="noreferrer">
+                    <Button icon={<ExternalLink />}>What is new</Button>
+                  </a>
+                </div>
+              </div>
+            ) : (
+              <p className="text-sm">{r ? `You have the newest ${d.channel} release (${r.version}).` : d.channel === 'stable' ? 'No stable release has been published yet. Beta has every release so far.' : 'No release has been published yet.'}</p>
+            )}
+            {d.checked_at > 0 && <p className="text-[13px] text-muted">Last checked {fmtAgo(d.checked_at)}.</p>}
+          </>
+        )}
+      </Panel>
+    </Section>
+  )
+}
+
 export function About() {
   const rt = useRuntime()
   const { can } = useMe()
@@ -93,6 +189,7 @@ export function About() {
           </dl>
         </Panel>
       </Section>
+      {can('admin') && <Updates />}
       {rt.desktop && can('admin') && <ThisComputer os={rt.os} />}
       <Section title="Recovery">
         <Panel className="space-y-2 p-5 text-sm">
@@ -102,7 +199,10 @@ export function About() {
         </Panel>
       </Section>
       <Section title="Credits">
-        <Panel className="p-5 text-[13px] text-muted">Interface glass by Liquid Glass UI (MIT, Bilal Abdullah Gürşen). Film and series data from TMDB and TheTVDB, using your own API keys. Marrow is not endorsed or certified by either.</Panel>
+        <Panel className="space-y-2 p-5 text-[13px] text-muted">
+          <p>Written with {agents.join(', ')}.</p>
+          <p>Interface glass by Liquid Glass UI (MIT, Bilal Abdullah Gürşen). Film and series data from TMDB and TheTVDB, using your own API keys. Marrow is not endorsed or certified by either.</p>
+        </Panel>
       </Section>
     </>
   )

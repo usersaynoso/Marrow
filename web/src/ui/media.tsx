@@ -14,9 +14,12 @@ import { notify } from './toast'
 const statusTone = { available: 'good', partial: 'accent', downloading: 'accent', wanted: 'warn', unreleased: 'neutral' } as const
 const statusLabel: Record<ItemStatus, string> = { available: 'Available', partial: 'Partial', downloading: 'Downloading', wanted: 'Wanted', unreleased: 'Not released' }
 
-export function StatusBadge({ status }: { status: ItemStatus | string }) {
+/** A series that has finished and has nothing to fetch is "Ended", not "Not released": no more will come. */
+const label = (s: ItemStatus, ended?: boolean) => (ended && s === 'unreleased' ? 'Ended' : statusLabel[s])
+
+export function StatusBadge({ status, ended }: { status: ItemStatus | string; ended?: boolean }) {
   const s = status as ItemStatus
-  return <Badge tone={statusTone[s] ?? 'neutral'}>{statusLabel[s] ?? status}</Badge>
+  return <Badge tone={statusTone[s] ?? 'neutral'}>{label(s, ended) ?? status}</Badge>
 }
 
 const statusDot = { available: 'bg-good', partial: 'bg-accent', downloading: 'bg-accent', wanted: 'bg-warn', unreleased: 'bg-white/50' } as const
@@ -31,11 +34,11 @@ function PosterPill({ dot, children }: { dot: string; children: ReactNode }) {
 }
 
 /** A title's state, readable on top of any poster: its status, and whether Marrow is still looking after it. */
-export function PosterStatus({ status, monitored }: { status: ItemStatus | string; monitored: boolean }) {
+export function PosterStatus({ status, monitored, ended }: { status: ItemStatus | string; monitored: boolean; ended?: boolean }) {
   const s = status as ItemStatus
   return (
     <span className="flex flex-col items-start gap-1">
-      {(monitored || s === 'available' || s === 'partial' || s === 'downloading') && <PosterPill dot={statusDot[s] ?? 'bg-white/50'}>{statusLabel[s] ?? status}</PosterPill>}
+      {(monitored || s === 'available' || s === 'partial' || s === 'downloading' || (ended && s === 'unreleased')) && <PosterPill dot={statusDot[s] ?? 'bg-white/50'}>{label(s, ended) ?? status}</PosterPill>}
       {!monitored && <PosterPill dot="bg-white/50">Unmonitored</PosterPill>}
     </span>
   )

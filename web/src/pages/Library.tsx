@@ -112,7 +112,7 @@ export function Library({ type }: { type: MediaType }) {
               title={r.title}
               type={r.media_type}
               subtitle={type === 'tv' ? `${r.year || ''}${r.episode_count ? ` · ${r.episode_have}/${r.episode_count} episodes` : ''}` : r.year || ''}
-              badge={<PosterStatus status={r.status} monitored={r.monitored} />}
+              badge={<PosterStatus status={r.status} monitored={r.monitored} ended={r.series_status === 'ended'} />}
             />
           ))}
         </PosterGrid>

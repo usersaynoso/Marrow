@@ -213,10 +213,21 @@ func TestIndexersClientsAndInteractiveSearch(t *testing.T) {
 		Status    string `json:"status"`
 		ItemTitle string `json:"item_title"`
 		Client    string `json:"client_name"`
+		// What the download client calls the job, for apps that read the half-finished file.
+		ClientItem any     `json:"client_item_id"`
+		ClientKind *string `json:"client_kind"`
 	}
 	ed.do("GET", "/api/v1/queue", nil, nil).json(t, &queue)
 	if len(queue) != 1 || queue[0].Status != "queued" || queue[0].ItemTitle != "The Matrix" || queue[0].Client != "qB" {
 		t.Fatalf("queue: %+v", queue)
+	}
+	var stored string
+	_ = e.app.DB.QueryRow(`SELECT client_item_id FROM queue_items WHERE id = ?`, queue[0].ID).Scan(&stored)
+	if got, isText := queue[0].ClientItem.(string); !isText || got == "" || got != stored {
+		t.Errorf("queue client_item_id: %#v, stored %q", queue[0].ClientItem, stored)
+	}
+	if queue[0].ClientKind == nil || *queue[0].ClientKind != "qbittorrent" {
+		t.Errorf("queue client_kind: %v", queue[0].ClientKind)
 	}
 	var lib struct {
 		Item struct {

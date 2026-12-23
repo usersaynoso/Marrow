@@ -36,6 +36,16 @@ type Title struct {
 	Profile   string `json:"profile"`
 	// Seasons monitored in Sonarr; nil means all.
 	Seasons []int `json:"seasons,omitempty"`
+	// Episodes whose monitoring differs from their season's: Sonarr lets one
+	// be switched on or off by itself.
+	Episodes []EpisodeFlag `json:"episodes,omitempty"`
+}
+
+// EpisodeFlag is one episode's own monitoring.
+type EpisodeFlag struct {
+	Season    int  `json:"season"`
+	Episode   int  `json:"episode"`
+	Monitored bool `json:"monitored"`
 }
 
 // Source is a Radarr or Sonarr server.
@@ -140,6 +150,7 @@ func Fetch(ctx context.Context, s Source) (Info, []Title, error) {
 		}
 	} else {
 		var series []struct {
+			ID        int64  `json:"id"`
 			Title     string `json:"title"`
 			Year      int    `json:"year"`
 			TVDBID    int64  `json:"tvdbId"`
@@ -162,10 +173,12 @@ func Fetch(ctx context.Context, s Source) (Info, []Title, error) {
 		for _, m := range series {
 			t := Title{MediaType: "tv", Title: m.Title, Year: m.Year, TVDBID: m.TVDBID, TMDBID: m.TMDBID, IMDBID: m.IMDBID, Monitored: m.Monitored, Path: m.Path, HasFiles: m.Statistics.Files > 0, Profile: profile[m.Profile]}
 			all := true
+			season := map[int]bool{}
 			for _, sn := range m.Seasons {
 				if sn.Number == 0 {
 					continue
 				}
+				season[sn.Number] = sn.Monitored
 				if sn.Monitored {
 					t.Seasons = append(t.Seasons, sn.Number)
 				} else {
@@ -174,6 +187,25 @@ func Fetch(ctx context.Context, s Source) (Info, []Title, error) {
 			}
 			if all {
 				t.Seasons = nil
+			}
+			if m.ID > 0 {
+				var eps []struct {
+					Season    int  `json:"seasonNumber"`
+					Number    int  `json:"episodeNumber"`
+					Monitored bool `json:"monitored"`
+				}
+				if err := s.get(ctx, "/api/v3/episode?seriesId="+strconv.FormatInt(m.ID, 10), &eps); err != nil {
+					return info, nil, fmt.Errorf("%s: its episodes could not be read: %w", m.Title, err)
+				}
+				for _, ep := range eps {
+					if on, known := season[ep.Season]; known && on != ep.Monitored {
+						t.Episodes = append(t.Episodes, EpisodeFlag{Season: ep.Season, Episode: ep.Number, Monitored: ep.Monitored})
+					}
+				}
+				sort.Slice(t.Episodes, func(i, j int) bool {
+					a, b := t.Episodes[i], t.Episodes[j]
+					return a.Season < b.Season || (a.Season == b.Season && a.Episode < b.Episode)
+				})
 			}
 			out = append(out, t)
 		}

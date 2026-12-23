@@ -46,6 +46,19 @@ type TieBreakers struct {
 	Health          bool     `json:"health"`           // swarm or Usenet health
 	TrustedGroups   []string `json:"trusted_groups"`
 	AvoidGroups     []string `json:"avoid_groups"`
+	// SmallerReplaces lets a search asked for by hand swap a file for a copy
+	// of the same quality step that is a good deal smaller (see SmallerEnough).
+	SmallerReplaces bool `json:"smaller_replaces"`
+}
+
+// smallerShare is how big a replacement may be, as a share of the file it
+// replaces, to count as "a good deal smaller": at least a fifth off.
+const smallerShare = 0.8
+
+// SmallerEnough reports whether a copy of fresh bytes is enough smaller than
+// the held bytes on disk to be worth fetching in its place.
+func SmallerEnough(fresh, held int64) bool {
+	return fresh > 0 && held > 0 && float64(fresh) <= smallerShare*float64(held)
 }
 
 // LadderStep is one rung of a preset's quality ladder. Its index in the
@@ -96,6 +109,12 @@ type Context struct {
 	// CurrentTier is the ladder tier of the file already on disk; nil when
 	// there is none.
 	CurrentTier *int
+	// CurrentBytes is the size of what is on disk (a pack: the sum); 0 when unknown.
+	CurrentBytes int64
+	// AllowSmaller is set for a search someone asked for by hand. Only then
+	// may a preset's "replace with a smaller copy" apply: left to automatic
+	// searches it would fetch the library again and again.
+	AllowSmaller bool
 	// HomeReleaseDate is the earliest digital or physical release (ISO date).
 	// A web or disc source before it is treated as a suspected fake.
 	HomeReleaseDate     string
@@ -341,7 +360,12 @@ func Evaluate(p *Preset, c *Candidate, ctx Context) Decision {
 	// ---- upgrade rules.
 	if ctx.CurrentTier != nil && d.Tier >= 0 {
 		cur := *ctx.CurrentTier
+		shrink := ctx.AllowSmaller && p.TieBreakers.SmallerReplaces && d.Tier == cur
 		switch {
+		case shrink && SmallerEnough(c.SizeBytes, ctx.CurrentBytes):
+			// The same quality in a good deal less space: wanted.
+		case shrink && c.SizeBytes > 0 && ctx.CurrentBytes > 0:
+			reject("not at least a fifth smaller than the current file (%s)", HumanBytes(ctx.CurrentBytes))
 		case !p.UpgradeEnabled:
 			reject("a file already exists and upgrades are off for this preset")
 		case cur >= p.UpgradeCutoffTier:

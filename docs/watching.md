@@ -1,0 +1,121 @@
+# Watching a download before it has finished
+
+A player can read a film or episode from Marrow while qBittorrent or NZBGet is still downloading it. Marrow already knows the download client, the job and where its files are, so the player only needs the queue item's id and a Marrow API key.
+
+This page is the reference for anyone writing such a player. Marrow's own web player does not use it yet.
+
+## What works
+
+| Download client | Before it has finished | Once it has finished |
+| --- | --- | --- |
+| qBittorrent | Yes | Yes |
+| NZBGet | Yes, see below | Yes |
+| Transmission, Deluge, rTorrent, SABnzbd, a watch folder | No | Yes |
+
+"Once it has finished" covers a download waiting to be imported and one already in the library, so a player can use the same three addresses for anything in the queue. Imported items stay in the queue for a day.
+
+On **Windows** nothing can be watched before it has finished. Windows will not let a file be moved while another program has it open, and the import has to win.
+
+### NZBGet
+
+How much can be watched depends on how the release was posted:
+
+- **In RAR volumes, with DirectUnpack on.** The video can be watched as it is unpacked. If the volumes store the video without compressing it (most do, and they must be RAR5), Marrow also serves the end of the file straight from the last volume, which an MP4 needs before it can start.
+- **Not in RAR, with DirectWrite on.** NZBGet writes the video in place, in no particular order, and Marrow asks the filesystem which parts have been written. This needs Linux, macOS or FreeBSD and a filesystem that keeps track of unwritten parts and has blocks of 128 KiB or smaller: ext4, XFS, Btrfs and ZFS at its default record size all do. If Marrow cannot be sure which parts are written, it says so and waits for the download to finish. It never guesses.
+- **Anything else** (DirectUnpack or DirectWrite switched off, compressed or encrypted archives) can be watched once it has finished.
+
+### Marrow has to be able to read unfinished downloads
+
+Many people share only their *finished* downloads folder with Marrow. That is enough for importing, but not for this. Marrow needs to see the folder the client downloads into:
+
+- qBittorrent: the save folder, and "Keep incomplete torrents in" if you use it.
+- NZBGet: `InterDir` if it is set, otherwise `DestDir`.
+
+With Docker, mount that folder into Marrow's container. If Marrow sees it under a different path from the client, add a path mapping under Settings, Download clients. When the folder cannot be seen, the status says so and names it, and Settings, Health carries a note. Everything else carries on working.
+
+## The three addresses
+
+`{id}` is the `id` of an item from `GET /api/v1/queue`. All three need the same access as the queue itself: a signed-in editor or admin, or an API key with the Admin scope, sent as `X-Api-Key`.
+
+| Address | Does |
+| --- | --- |
+| `POST /api/v1/queue/{id}/watch` | Asks the download client to fetch the video in playing order, then answers with the status. Safe to call again and again. |
+| `GET /api/v1/queue/{id}/watch` | The status. |
+| `GET /api/v1/queue/{id}/watch/stream` | The video's bytes, by `Range`. |
+
+All three take optional `season` and `episode` numbers, to choose a file in a season pack. Give both or neither. With neither, a queue item for exactly one episode uses that episode; otherwise the biggest video is chosen, leaving out samples and trailers.
+
+Preparing does this:
+
+- **qBittorrent:** switches on sequential download and first-and-last-piece priority (only if they are off), and gives the chosen file the highest priority.
+- **NZBGet:** moves the job to the top of the queue, and its last RAR volume to the top of its files.
+- If the download is paused, it is resumed, and Marrow's queue shows it as running again.
+
+### Status
+
+```json
+{
+  "ready": true,
+  "streamable": true,
+  "name": "Film.2024.1080p.mkv",
+  "size": 8123456789,
+  "sizeKnown": true,
+  "complete": false,
+  "growing": false,
+  "tailFirst": true,
+  "contiguous": 52428800,
+  "downloaded": 73400320,
+  "progress": 0.009,
+  "state": "downloading",
+  "reason": "",
+  "ranges": []
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `ready` | The file is open, its start is here, and it is not an MP4 still waiting for its index. |
+| `streamable` | `false` when it can only be watched once it has finished. `reason` says why. |
+| `name` | The video's file name. |
+| `size`, `sizeKnown` | Its size in bytes. An estimate until `sizeKnown` is `true`. |
+| `complete` | The whole file is here. |
+| `growing` | NZBGet: the file fills from the start. `false` for torrents. |
+| `tailFirst` | `true` for torrents, where the end is fetched early. |
+| `contiguous` | Bytes available from the start without a gap. |
+| `downloaded` | Bytes available in all. |
+| `progress` | 0 to 1. |
+| `state` | The download client's own word for the download's state. |
+| `reason` | A plain sentence when it cannot be watched yet, otherwise empty. |
+| `ranges` | Available `[start, end)` pairs, at most 64, only while `growing`. Always a list, never `null`. |
+
+### Stream
+
+Send `Range: bytes=start-` or `bytes=start-end`. One range only. Without the header, the read starts at 0.
+
+| Answer | Meaning |
+| --- | --- |
+| `206` | Bytes from `start`. **The answer may be shorter than you asked for**: it stops at the first byte that has not arrived, and is never more than 8 MiB. Read `Content-Range` and ask again from where it ended. |
+| `503` with `Retry-After: 1` | The first byte is not here yet. Marrow waited up to 15 seconds for it. Ask again. The body is the status. |
+| `416` | `start` is past the end of a complete file. The body is the status. |
+| `404` | The download is no longer in the queue, or its download client no longer has it and it never finished. A cancelled download is never served as if it were whole. |
+| `400` | The `Range` header was not understood. |
+| `429` | Too many requests. Marrow allows about 20 a second from one address, so read in blocks of 1 MiB or more. |
+
+`Content-Range` ends in `/*` until the size is known.
+
+Every `206`, `503` and `416` carries these headers, so a player can keep itself up to date without asking for the status:
+
+| Header | Value |
+| --- | --- |
+| `X-Marrow-Watch-Size` | As `size`. |
+| `X-Marrow-Watch-Size-Known` | `1` or `0`. |
+| `X-Marrow-Watch-Complete` | `1` or `0`. |
+| `X-Marrow-Watch-Growing` | `1` or `0`. |
+| `X-Marrow-Watch-Contiguous` | As `contiguous`. |
+| `X-Marrow-Watch-Ranges` | As `ranges`, written `start-end,start-end`. Empty unless `growing`. |
+
+Marrow only ever sends bytes that have been downloaded. The bytes are the original file's: nothing is re-encoded or repackaged.
+
+### Through the import
+
+Marrow keeps the file open while it is being read, so playback carries on when the download finishes and the file is moved into the library. A file nobody has read for 15 minutes is closed. After that, or after Marrow restarts, an imported item is served from the library, on whatever storage that is.

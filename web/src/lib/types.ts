@@ -2,7 +2,7 @@ export type MediaType = 'movie' | 'tv'
 
 export type LadderStep = { resolution: number; source: string }
 export type HardBlocks = { cam: boolean; ts: boolean; scr: boolean; passworded: boolean; fakes: boolean; dead: boolean; hardsub: boolean }
-export type TieBreakers = { size: 'smallest' | 'largest' | 'none'; codec_efficiency: boolean; audio_efficiency: boolean; health: boolean; trusted_groups: string[]; avoid_groups: string[] }
+export type TieBreakers = { size: 'smallest' | 'largest' | 'none'; codec_efficiency: boolean; audio_efficiency: boolean; health: boolean; trusted_groups: string[]; avoid_groups: string[]; smaller_replaces?: boolean }
 export type Preset = {
   id: number
   name: string
@@ -217,6 +217,9 @@ export type QueueItem = {
   size_bytes: number
   score: number
   status: 'queued' | 'downloading' | 'completed' | 'importing' | 'imported' | 'failed' | 'quarantined' | 'stalled'
+  /** Held in its download client. Only means something while the download is still active. */
+  paused: boolean
+  client_id: number | null
   progress: number
   quarantine_reason: string
   error: string
@@ -226,6 +229,9 @@ export type QueueItem = {
   item_title: string | null
   media_type: string | null
   client_name: string | null
+  /** What the download client calls the job: a torrent hash or an NZB id. May be empty. */
+  client_item_id: string
+  client_kind: string | null
   indexer_name: string | null
 }
 export type HistoryRow = { id: number; media_item_id: number | null; event: string; release_title: string; size_bytes: number; score: number; details: Record<string, unknown> | null; created_at: number; item_title: string | null }

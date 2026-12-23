@@ -4,6 +4,7 @@ import { useMemo, useState } from 'react'
 import { Link } from 'react-router'
 
 import { api, errorMessage } from '@/lib/api'
+import { copyText } from '@/lib/clipboard'
 import { fmtIsoDate, pad2 } from '@/lib/format'
 import { useMe } from '@/lib/session'
 import { Button, cx, Empty, ErrorNote, IconButton, Input, PageHeader, Panel, Spinner, Toggle } from '@/ui/kit'
@@ -66,10 +67,7 @@ function FeedDialog({ onClose }: { onClose: () => void }) {
             icon={<Copy />}
             disabled={!shown}
             onClick={() =>
-              void navigator.clipboard.writeText(shown).then(
-                () => notify.success('Address copied'),
-                () => notify.error('Could not copy', 'Select the address and copy it by hand.'),
-              )
+              void copyText(shown).then((copied) => (copied ? notify.success('Address copied') : notify.error('Could not copy', 'Select the address and copy it by hand.')))
             }
           >
             Copy address

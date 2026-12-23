@@ -4,6 +4,7 @@ import { useMemo, useState, type FormEvent } from 'react'
 import { renderSVG } from 'uqr'
 
 import { api, errorMessage, type Account as AccountT } from '@/lib/api'
+import { copyText } from '@/lib/clipboard'
 import { MIN_PASSWORD, PASSWORD_HINT, PASSWORD_TOO_SHORT } from '@/lib/password'
 import { statusKey, useMe, useStatus } from '@/lib/session'
 import { useTheme, type ThemeMode } from '@/lib/theme'
@@ -335,8 +336,7 @@ function ApiKeys() {
             <IconButton
               label="Copy key"
               onClick={() => {
-                void navigator.clipboard.writeText(fresh.key ?? '')
-                notify.success('Copied')
+                void copyText(fresh.key ?? '').then((copied) => (copied ? notify.success('Copied') : notify.error('Could not copy', 'Select the key and copy it by hand.')))
               }}
             >
               <Copy />

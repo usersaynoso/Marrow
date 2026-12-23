@@ -264,8 +264,8 @@ func (s *Server) clientRoutes() {
 
 func (s *Server) queueRoutes() {
 	s.handle("GET /api/v1/queue", auth.RoleEditor, func(w http.ResponseWriter, r *http.Request) error {
-		rows, err := s.DB.Rows(r.Context(), `SELECT q.id, q.media_item_id, q.episode_ids, q.release_title, q.protocol, q.size_bytes, q.score, q.quality_tier, q.status, q.progress, q.quarantine_reason, q.error, q.stalled_since, q.added_at, q.updated_at,
-			m.title AS item_title, m.media_type, m.poster_url, c.name AS client_name, i.name AS indexer_name
+		rows, err := s.DB.Rows(r.Context(), `SELECT q.id, q.media_item_id, q.episode_ids, q.release_title, q.protocol, q.size_bytes, q.score, q.quality_tier, q.status, q.paused, q.download_client_id AS client_id, q.progress, q.quarantine_reason, q.error, q.stalled_since, q.added_at, q.updated_at, q.client_item_id,
+			m.title AS item_title, m.media_type, m.poster_url, c.name AS client_name, c.kind AS client_kind, i.name AS indexer_name
 			FROM queue_items q LEFT JOIN media_items m ON m.id = q.media_item_id LEFT JOIN download_clients c ON c.id = q.download_client_id LEFT JOIN indexers i ON i.id = q.indexer_id
 			ORDER BY q.status IN ('imported','failed'), q.added_at DESC LIMIT 500`)
 		if err != nil {
@@ -274,6 +274,9 @@ func (s *Server) queueRoutes() {
 		for _, row := range rows {
 			if e, ok := row["episode_ids"].(string); ok {
 				row["episode_ids"] = jsonRaw(e)
+			}
+			if n, ok := row["paused"].(int64); ok {
+				row["paused"] = n != 0
 			}
 		}
 		return ok(w, rows)
@@ -288,6 +291,28 @@ func (s *Server) queueRoutes() {
 			return errf(http.StatusNotFound, "%v", err)
 		}
 		s.audit(r, "queue.remove", strconv.FormatInt(id, 10), map[string]any{"blocklist": q.Get("blocklist") == "true"})
+		return noContent(w)
+	})
+	// Pause, resume, or move a download to the front or back of its client's queue.
+	s.handle("POST /api/v1/queue/{id}/control", auth.RoleEditor, func(w http.ResponseWriter, r *http.Request) error {
+		id, err := pathID(r, "id")
+		if err != nil {
+			return err
+		}
+		var in struct {
+			Action string `json:"action"`
+		}
+		if err := decode(r, &in); err != nil {
+			return err
+		}
+		err = s.Engine.ControlQueueItem(context.WithoutCancel(r.Context()), id, in.Action)
+		switch {
+		case errors.Is(err, engine.ErrNoControl):
+			return errf(http.StatusConflict, "%v", err)
+		case err != nil:
+			return errf(http.StatusBadGateway, "%v", err)
+		}
+		s.audit(r, "queue."+in.Action, strconv.FormatInt(id, 10), nil)
 		return noContent(w)
 	})
 	s.handle("GET /api/v1/history", auth.RoleEditor, func(w http.ResponseWriter, r *http.Request) error {
@@ -375,12 +400,20 @@ func (s *Server) searchRoutes() {
 			return errNotFound
 		}
 		ctx := context.WithoutCancel(r.Context())
+		// Asked for one title by hand: a search for something better may also
+		// take a much smaller copy, where the preset allows it.
+		search := func(ctx context.Context) (*engine.Outcome, error) {
+			if in.Upgrades {
+				return s.Engine.SearchForBetter(ctx, id)
+			}
+			return s.Engine.SearchItem(ctx, id, false)
+		}
 		if mediaType == "tv" {
 			// A series can mean dozens of searches: report back by notification.
 			go func() {
 				ctx, cancel := context.WithTimeout(ctx, 30*time.Minute)
 				defer cancel()
-				out, err := s.Engine.SearchItem(ctx, id, in.Upgrades)
+				out, err := search(ctx)
 				switch {
 				case err != nil:
 					s.Hub.Notify("failure", "Search failed", err.Error(), map[string]any{"item": id})
@@ -393,7 +426,7 @@ func (s *Server) searchRoutes() {
 		}
 		ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 		defer cancel()
-		out, err := s.Engine.SearchItem(ctx, id, in.Upgrades)
+		out, err := search(ctx)
 		if err != nil {
 			return engineErr(err)
 		}

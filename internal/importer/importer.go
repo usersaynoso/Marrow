@@ -54,6 +54,9 @@ type Service struct {
 	FFprobe string
 	// Tier ranks a quality on an item's preset ladder.
 	Tier func(ctx context.Context, presetID int64, resolution int, source string) int
+	// Smaller reports whether the preset takes a copy of the same quality that
+	// is fresh bytes in place of held bytes on disk. Nil means never.
+	Smaller func(ctx context.Context, presetID int64, fresh, held int64) bool
 	// Recompute refreshes an item's status after its files change.
 	Recompute func(ctx context.Context, itemID int64)
 	// AfterImport runs once a file is in the library (subtitles, media
@@ -675,13 +678,14 @@ func (s *Service) place(ctx context.Context, q *queueRow, it *item, b storage.Ba
 		ID   int64
 		Key  string
 		Tier int
+		Size int64
 	}
 	var old []existing
-	query := `SELECT id, storage_key, quality_tier FROM media_files WHERE media_item_id = ? AND trashed_at IS NULL AND episode_id IS NULL`
+	query := `SELECT id, storage_key, quality_tier, size_bytes FROM media_files WHERE media_item_id = ? AND trashed_at IS NULL AND episode_id IS NULL`
 	args := []any{it.ID}
 	if len(u.episodes) > 0 {
 		marks := strings.TrimSuffix(strings.Repeat("?,", len(u.episodes)), ",")
-		query = `SELECT id, storage_key, quality_tier FROM media_files WHERE media_item_id = ? AND trashed_at IS NULL AND episode_id IN (` + marks + `)`
+		query = `SELECT id, storage_key, quality_tier, size_bytes FROM media_files WHERE media_item_id = ? AND trashed_at IS NULL AND episode_id IN (` + marks + `)`
 		for _, e := range u.episodes {
 			args = append(args, e.ID)
 		}
@@ -692,7 +696,7 @@ func (s *Service) place(ctx context.Context, q *queueRow, it *item, b storage.Ba
 	}
 	for rows.Next() {
 		var e existing
-		if err := rows.Scan(&e.ID, &e.Key, &e.Tier); err != nil {
+		if err := rows.Scan(&e.ID, &e.Key, &e.Tier, &e.Size); err != nil {
 			rows.Close()
 			return res, err
 		}
@@ -725,10 +729,16 @@ func (s *Service) place(ctx context.Context, q *queueRow, it *item, b storage.Ba
 	// Duplicate protection: never replace a file with one that is no better.
 	if len(old) > 0 && !force {
 		best := 0
+		var held int64
 		for _, e := range old {
 			best = max(best, e.Tier)
+			held += e.Size
 		}
 		better := tier > best || (tier == best && (p.Proper || p.Repack || rel.Proper || rel.Repack))
+		// The same quality in a good deal less space, where the preset asks for that.
+		if !better && tier == best && s.Smaller != nil {
+			better = s.Smaller(ctx, it.PresetID, u.file.Size, held)
+		}
 		same := false
 		if lp, ok := b.(storage.LocalPather); ok {
 			for _, e := range old {
