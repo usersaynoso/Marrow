@@ -1,8 +1,8 @@
 name: Release
 
 # Runs when a version tag (v0.1.3) is pushed: publishes the multi-architecture
-# image to GitHub's registry and attaches binaries and packages for every
-# system to a pre-release. The rules are in docs/releasing.md.
+# image to GitHub's registry and attaches the installers, archives and
+# packages for every system to a pre-release. The rules are in docs/releasing.md.
 on:
   push:
     tags: ["v*.*.*"]
@@ -18,8 +18,39 @@ env:
   DOCKER_BUILD_SUMMARY: false
 
 jobs:
+  # The Mac app has to be built on a Mac: its menu bar icon is compiled
+  # against macOS, and the disk image is made by hdiutil. The two disk images
+  # are handed to the release job below, which publishes everything together.
+  mac:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Version stays at 0.1.x
+        run: |
+          case "${GITHUB_REF_NAME}" in
+            v0.1.[0-9]*) echo "releasing ${GITHUB_REF_NAME}" ;;
+            *) echo "::error::${GITHUB_REF_NAME} is not a v0.1.x tag. See docs/releasing.md."; exit 1 ;;
+          esac
+      - name: Mac app, Apple silicon and Intel
+        run: make web && make mac-app VERSION=${GITHUB_REF_NAME}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mac-app
+          path: dist/*.dmg
+          if-no-files-found: error
+          retention-days: 1 # only the release job needs it, and it is deleted at the end
+
   release:
     runs-on: ubuntu-latest
+    needs: mac
     steps:
       - uses: actions/checkout@v4
         with:
@@ -45,7 +76,16 @@ jobs:
           go vet ./...
           go test -count=1 ./...
       - name: Binaries
-        run: make dist VERSION=${GITHUB_REF_NAME}
+        run: make dist VERSION=${GITHUB_REF_NAME} PLATFORMS="linux/amd64 linux/arm64 linux/arm windows/amd64"
+      - name: Windows installer
+        run: |
+          sudo apt-get install -y --no-install-recommends nsis
+          make installer VERSION=${GITHUB_REF_NAME}
+      - name: Mac disk images, from the Mac job
+        uses: actions/download-artifact@v4
+        with:
+          name: mac-app
+          path: dist
       - name: Packages
         run: |
           go install github.com/goreleaser/nfpm/v2/cmd/nfpm@latest

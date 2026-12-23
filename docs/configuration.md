@@ -6,7 +6,7 @@ Almost everything is set in the web interface and stored in the database. The en
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `MARROW_DATA_DIR` | `./data`, or `/config` in a container | The data folder. |
+| `MARROW_DATA_DIR` | `./data`; `/config` in a container; your own user folder for the installed Windows and Mac programs and for `marrow desktop` (see [Installing](install.md)) | The data folder. |
 | `MARROW_DB` | `marrow.db` in the data folder | Path of the SQLite database. |
 | `MARROW_ADDR` | `:7373` | Address and port to listen on. `127.0.0.1:7373` keeps it local. |
 | `MARROW_BASE_URL` | none | The public address, used for single sign-on redirects and calendar links. |

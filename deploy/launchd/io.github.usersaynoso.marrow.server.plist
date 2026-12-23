@@ -1,21 +1,26 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!--
-  Runs Marrow at login on macOS.
+  Runs Marrow as a plain server at login on a Mac, with no menu bar icon.
 
-    cp marrow marrowctl /usr/local/bin/
-    cp io.github.usersaynoso.marrow.plist ~/Library/LaunchAgents/
-    launchctl load ~/Library/LaunchAgents/io.github.usersaynoso.marrow.plist
+  Most people do not need this: open Marrow.app and turn on "Start Marrow
+  when I sign in" from its menu bar icon instead. This is for a Mac used as a
+  server, where you want launchd to restart Marrow if it stops.
 
-  Replace YOU below with your short user name first.
+    cp io.github.usersaynoso.marrow.server.plist ~/Library/LaunchAgents/
+    launchctl load ~/Library/LaunchAgents/io.github.usersaynoso.marrow.server.plist
+
+  Replace YOU below with your short user name first, and leave "Start Marrow
+  when I sign in" off in the app, or two copies will be started.
 -->
 <plist version="1.0">
 <dict>
   <key>Label</key>
-  <string>io.github.usersaynoso.marrow</string>
+  <string>io.github.usersaynoso.marrow.server</string>
   <key>ProgramArguments</key>
   <array>
-    <string>/usr/local/bin/marrow</string>
+    <string>/Applications/Marrow.app/Contents/MacOS/marrow</string>
+    <string>serve</string>
   </array>
   <key>EnvironmentVariables</key>
   <dict>

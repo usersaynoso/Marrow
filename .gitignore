@@ -12,3 +12,4 @@ web/playwright-report/
 *.db-shm
 web/e2e/.auth/
 /dist/
+*.syso

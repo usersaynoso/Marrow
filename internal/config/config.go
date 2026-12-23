@@ -5,11 +5,38 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 )
 
 // Version is stamped at build time with -ldflags "-X .../config.Version=...".
 var Version = "0.1.0-dev"
+
+// Mode is "desktop" in the builds that are installed as a program (the
+// Windows installer and the Mac app), stamped like Version. There, running
+// marrow with no arguments starts the desktop app, and the data folder
+// defaults to the user's own rather than ./data. Elsewhere `marrow desktop`
+// asks for the same thing.
+var Mode = ""
+
+// DesktopDataDir is where the desktop app keeps its data unless
+// MARROW_DATA_DIR says otherwise: the user's application data folder.
+func DesktopDataDir() string {
+	home, _ := os.UserHomeDir()
+	switch runtime.GOOS {
+	case "windows":
+		if d := os.Getenv("LOCALAPPDATA"); d != "" {
+			return filepath.Join(d, "Marrow")
+		}
+		return filepath.Join(home, "AppData", "Local", "Marrow")
+	case "darwin":
+		return filepath.Join(home, "Library", "Application Support", "Marrow")
+	}
+	if d := os.Getenv("XDG_DATA_HOME"); filepath.IsAbs(d) {
+		return filepath.Join(d, "marrow")
+	}
+	return filepath.Join(home, ".local", "share", "marrow")
+}
 
 // Config is the process-level configuration. Everything a user can change at
 // runtime lives in the settings table instead; this is only what is needed to
@@ -42,6 +69,8 @@ func Load() Config {
 	defData := "./data"
 	if rt.InContainer {
 		defData = "/config"
+	} else if Mode == "desktop" {
+		defData = DesktopDataDir()
 	}
 	c := Config{
 		DataDir:       env("MARROW_DATA_DIR", defData),

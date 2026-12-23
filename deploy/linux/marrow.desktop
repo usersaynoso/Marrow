@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Marrow
+GenericName=Media library
+Comment=Find, download, organise and play films and series
+Exec=marrow desktop
+Icon=marrow
+Terminal=false
+Categories=AudioVideo;Video;Network;
+Keywords=films;movies;series;tv;media;
+StartupNotify=false

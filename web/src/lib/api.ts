@@ -73,6 +73,8 @@ export type Runtime = {
   arch: string
   service: string
   version: string
+  /** Started as the desktop app: an icon and a start-at-sign-in switch. */
+  desktop: boolean
 }
 
 export type Status = {

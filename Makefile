@@ -4,7 +4,7 @@ PLATFORMS ?= linux/amd64 linux/arm64 linux/arm darwin/amd64 darwin/arm64 windows
 IMAGE ?= ghcr.io/usersaynoso/marrow
 ARCH ?= amd64
 
-.PHONY: all web build test race e2e check run dist package docker clean
+.PHONY: all web build test race e2e check run dist installer mac-app package docker clean
 
 all: web build
 
@@ -33,13 +33,38 @@ run: build
 	MARROW_DATA_DIR=./data ./bin/marrow
 
 # Binaries for every supported platform, in dist/<os>-<arch>/. Run "make web" first.
+# The Windows programs are the desktop app: no console window, an icon in the
+# file, and data in the user's own folder (see internal/config.Mode). The icon
+# is compiled in from a .syso file that go-winres writes next to main.go (git
+# ignores it, and only Windows builds read it). The Mac binaries built here
+# have no menu bar icon, because that needs a Mac to build; the real Mac app
+# comes from "make mac-app".
+DESKTOP := -X github.com/usersaynoso/marrow/internal/config.Mode=desktop
+WINRES := github.com/tc-hib/go-winres@v0.3.3
+NUMVER := $(or $(shell echo "$(VERSION)" | sed -n 's/^v\{0,1\}\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\).*/\1/p'),0.1.0)
+
 dist:
 	@for p in $(PLATFORMS); do \
-		os=$${p%/*}; arch=$${p#*/}; ext=; [ $$os = windows ] && ext=.exe; \
+		os=$${p%/*}; arch=$${p#*/}; ext=; extra=; gui=; \
+		if [ $$os = windows ]; then \
+			ext=.exe; extra="$(DESKTOP)"; gui="-H windowsgui"; \
+			go run $(WINRES) simply --arch $$arch --out cmd/marrow/rsrc --icon deploy/packaging/icons/marrow.ico --manifest gui \
+				--product-name Marrow --file-description Marrow --original-filename marrow.exe \
+				--product-version $(NUMVER) --file-version $(NUMVER) || exit 1; \
+		fi; \
 		echo "building $$os/$$arch"; \
-		CGO_ENABLED=0 GOOS=$$os GOARCH=$$arch go build -trimpath -ldflags "$(LDFLAGS)" -o dist/$$os-$$arch/marrow$$ext ./cmd/marrow || exit 1; \
-		CGO_ENABLED=0 GOOS=$$os GOARCH=$$arch go build -trimpath -ldflags "$(LDFLAGS)" -o dist/$$os-$$arch/marrowctl$$ext ./cmd/marrowctl || exit 1; \
+		CGO_ENABLED=0 GOOS=$$os GOARCH=$$arch go build -trimpath -ldflags "$(LDFLAGS) $$extra $$gui" -o dist/$$os-$$arch/marrow$$ext ./cmd/marrow || exit 1; \
+		CGO_ENABLED=0 GOOS=$$os GOARCH=$$arch go build -trimpath -ldflags "$(LDFLAGS) $$extra" -o dist/$$os-$$arch/marrowctl$$ext ./cmd/marrowctl || exit 1; \
 	done
+
+# The Windows installer, dist/windows-amd64/Marrow-Setup.exe. Needs NSIS
+# (makensis) and "make dist".
+installer:
+	makensis -V2 -DVERSION=$(NUMVER) -DSRC=$(CURDIR)/dist/windows-amd64 -DOUT=$(CURDIR)/dist/windows-amd64/Marrow-Setup.exe deploy/packaging/windows/installer.nsi
+
+# The Mac app, as two disk images in dist/. Only works on a Mac. Run "make web" first.
+mac-app:
+	deploy/packaging/macos/build-app.sh $(VERSION)
 
 # deb, rpm and apk packages in dist/. Needs nfpm and "make dist". nfpm fills
 # in $${ARCH} for "arch:" but not inside file paths, so sed does those.

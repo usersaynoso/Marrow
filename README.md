@@ -107,9 +107,9 @@ Every release is published for all of these at once. Pick the one that matches y
 | Your system | What to download |
 | --- | --- |
 | Docker (any system, Intel or ARM) | Nothing: use the image `ghcr.io/usersaynoso/marrow` |
-| Windows | `Marrow-…-Windows-64-bit.zip` |
-| Mac, Apple silicon (M1 and later) | `Marrow-…-macOS-Apple-Silicon.tar.gz` |
-| Mac, Intel | `Marrow-…-macOS-Intel.tar.gz` |
+| Windows | `Marrow-…-Windows-64-bit-Setup.exe` |
+| Mac, Apple silicon (M1 and later) | `Marrow-…-macOS-Apple-Silicon.dmg` |
+| Mac, Intel | `Marrow-…-macOS-Intel.dmg` |
 | Linux, Debian or Ubuntu | `Marrow-…-Debian-Ubuntu-Intel-AMD.deb` |
 | Linux, Fedora or Red Hat | `Marrow-…-Fedora-RedHat-Intel-AMD.rpm` |
 | Linux, Alpine | `Marrow-…-Alpine-Intel-AMD.apk` |
@@ -128,31 +128,43 @@ Or use [deploy/docker-compose.yml](deploy/docker-compose.yml). The image already
 
 ### Windows
 
-1. Unzip the download.
-2. Double-click `marrow.exe`.
-3. Leave its window open: closing it stops Marrow.
+1. Run the `Setup.exe` you downloaded. It installs Marrow for you alone and does not ask for an administrator password.
+2. Tick what you want: a Start menu entry, a desktop shortcut, starting Marrow when you sign in, and the icon in the notification area (next to the clock).
+3. Marrow opens in your browser. From then on, find it in the Start menu or click its icon by the clock.
 
-The Windows build has not been tested on a Windows machine yet. Treat it as experimental.
+The installer is not signed, so Windows may say "Windows protected your PC". Choose **More info**, then **Run anyway**. The Windows program has not been tested on a Windows machine yet: treat it as experimental.
 
-### Mac and Linux archives
+### Mac
 
-Unpack the archive, then run this in the unpacked folder:
+1. Open the `.dmg` you downloaded and drag **Marrow** onto **Applications**.
+2. Open Marrow from Applications. It has no window of its own: it puts an icon in the menu bar and opens in your browser.
+3. To have it start by itself, click the menu bar icon and choose **Start Marrow when I sign in**.
+
+The app is not signed by Apple, so the first time macOS will refuse to open it. Open System Settings, Privacy & Security, scroll down to the message about Marrow and choose **Open Anyway**.
+
+### Linux packages
+
+The `.deb`, `.rpm` and `.apk` packages install a `marrow` service that starts when the machine boots and keeps its data in `/var/lib/marrow`. They also add Marrow to your applications menu: on a desktop, that opens it in the browser and shows an icon in the system tray.
+
+### Linux archive
+
+Unpack the archive. For a desktop, run this in the unpacked folder; it installs Marrow for you alone and adds it to your applications menu:
+
+```bash
+./install.sh
+```
+
+Or run the server directly, with no icon:
 
 ```bash
 ./marrow
 ```
 
-On a Mac the download is not signed by Apple, so macOS may refuse to open it. If it does, run this once in the unpacked folder and try again:
+### The icon and starting at sign-in
 
-```bash
-xattr -d com.apple.quarantine marrow marrowctl
-```
+Both are optional, on every system. Click the icon for **Start Marrow when I sign in**, or change either one in Marrow under Settings, About, This computer. Turning the icon off takes effect the next time Marrow starts. Without the icon Marrow keeps running out of sight; opening it again from your applications brings it up in the browser.
 
-### Linux packages
-
-The `.deb`, `.rpm` and `.apk` packages install a `marrow` service that starts on boot and keeps its data in `/var/lib/marrow`.
-
-More detail, including reverse proxies and running as a service on a Mac, is in [Installing](docs/install.md).
+More detail, including reverse proxies and where each system keeps its data, is in [Installing](docs/install.md).
 
 ## First run
 
@@ -166,7 +178,7 @@ Then add a film and watch it arrive.
 
 Setting up from a different computer? Set `MARROW_SETUP_TOKEN` first: see [Installing](docs/install.md).
 
-Marrow keeps everything in `./data` unless `MARROW_DATA_DIR` says otherwise. Install ffmpeg if you want to play files your browser cannot read directly, or to pull subtitles out of files.
+The installed Windows and Mac programs keep everything in your own user folder, and the Linux packages in `/var/lib/marrow`; run by hand, Marrow uses `./data`. `MARROW_DATA_DIR` overrides all of them. Install ffmpeg if you want to play files your browser cannot read directly, or to pull subtitles out of files.
 
 ## What it does
 
@@ -199,7 +211,7 @@ Marrow keeps everything in `./data` unless `MARROW_DATA_DIR` says otherwise. Ins
 
 ## Documentation
 
-- [Installing](docs/install.md): Docker, packages, systemd, macOS, reverse proxies.
+- [Installing](docs/install.md): Docker, packages, systemd, the Windows and Mac programs, reverse proxies.
 - [Configuration](docs/configuration.md): environment variables, the data folder, the command line.
 - [Security](docs/security.md): how sign-in, secrets, remote access and outbound requests are handled.
 - [Moving from Radarr and Sonarr](docs/migrating.md): importers, folder scans and the compatibility addresses.

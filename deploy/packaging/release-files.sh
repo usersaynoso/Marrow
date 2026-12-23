@@ -2,12 +2,17 @@
 # Turns the build output in dist/ into the files attached to a release, named
 # so anyone can tell which one is for their computer:
 #
-#   Marrow-0.1.3-macOS-Apple-Silicon.tar.gz
-#   Marrow-0.1.3-Windows-64-bit.zip
+#   Marrow-0.1.3-macOS-Apple-Silicon.dmg
+#   Marrow-0.1.3-Windows-64-bit-Setup.exe
 #   Marrow-0.1.3-Debian-Ubuntu-Intel-AMD.deb   ... and so on, 13 in all.
 #
-# Run from the repository root after "make dist" and "make package" (amd64 and
-# arm64):   deploy/packaging/release-files.sh v0.1.3
+# Run from the repository root after "make dist", "make installer" and "make
+# package" (amd64 and arm64):   deploy/packaging/release-files.sh v0.1.3
+#
+# The two Mac disk images can only be built on a Mac ("make mac-app"), and
+# must already be in dist/ under their release names; the Release workflow
+# builds them on a Mac runner first. To rehearse the rest on another system,
+# set SKIP_MAC=1.
 #
 # It removes the per-platform build folders and nfpm's own file names as it
 # goes, so dist/ ends up holding the 13 release files and nothing else. It
@@ -22,9 +27,6 @@ cd dist
 # build folder -> what a person calls that system
 label() {
   case "$1" in
-    darwin-arm64)  echo macOS-Apple-Silicon ;;
-    darwin-amd64)  echo macOS-Intel ;;
-    windows-amd64) echo Windows-64-bit ;;
     linux-amd64)   echo Linux-Intel-AMD-64-bit ;;
     linux-arm64)   echo Linux-ARM-64-bit ;;
     linux-arm)     echo Linux-ARM-32-bit ;;
@@ -34,19 +36,31 @@ label() {
 
 for d in */; do
   d=${d%/}
-  name="Marrow-$V-$(label "$d")"
-  cp ../README.md "$d"/
-  [ -f ../LICENSE ] && cp ../LICENSE "$d"/
   case "$d" in
-    linux-*)  cp ../deploy/systemd/marrow.service ../deploy/systemd/marrow.env "$d"/ ;;
-    darwin-*) cp ../deploy/launchd/*.plist "$d"/ ;;
+    linux-*)
+      # An archive: the programs, an installer for one person's desktop, and
+      # the service files for a whole machine.
+      name="Marrow-$V-$(label "$d")"
+      cp ../README.md "$d"/
+      [ -f ../LICENSE ] && cp ../LICENSE "$d"/
+      cp ../deploy/systemd/marrow.service ../deploy/systemd/marrow.env "$d"/
+      cp ../deploy/linux/install.sh ../deploy/linux/marrow.desktop ../deploy/packaging/icons/marrow.png "$d"/
+      mv "$d" "$name"
+      tar -czf "$name.tar.gz" "$name"
+      rm -rf "$name"
+      ;;
+    windows-amd64)
+      # The installer carries both programs; nothing else is published.
+      [ -f "$d/Marrow-Setup.exe" ] || { echo "missing the Windows installer: run make installer" >&2; exit 1; }
+      mv "$d/Marrow-Setup.exe" "Marrow-$V-Windows-64-bit-Setup.exe"
+      rm -rf "$d"
+      ;;
+    darwin-*)
+      # Built without a menu bar icon; the Mac app comes from "make mac-app".
+      rm -rf "$d"
+      ;;
+    *) echo "unknown platform folder: $d" >&2; exit 1 ;;
   esac
-  mv "$d" "$name"
-  case "$d" in
-    windows-*) zip -qr "$name.zip" "$name" ;;
-    *)         tar -czf "$name.tar.gz" "$name" ;;
-  esac
-  rm -rf "$name"
 done
 
 # nfpm's own names (marrow_0.1.3_amd64.deb, marrow-0.1.3-1.aarch64.rpm ...)
@@ -64,10 +78,13 @@ pkg "marrow_${V}_aarch64.apk"    "Marrow-$V-Alpine-ARM.apk"
 
 rm -f nfpm-*.yaml
 
+MAC="Marrow-$V-macOS-Apple-Silicon.dmg Marrow-$V-macOS-Intel.dmg"
+want=13
+if [ "${SKIP_MAC:-}" = 1 ]; then MAC=; want=11; fi
 missing=0
 for f in \
-  "Marrow-$V-macOS-Apple-Silicon.tar.gz" "Marrow-$V-macOS-Intel.tar.gz" \
-  "Marrow-$V-Windows-64-bit.zip" \
+  $MAC \
+  "Marrow-$V-Windows-64-bit-Setup.exe" \
   "Marrow-$V-Linux-Intel-AMD-64-bit.tar.gz" "Marrow-$V-Linux-ARM-64-bit.tar.gz" "Marrow-$V-Linux-ARM-32-bit.tar.gz" \
   "Marrow-$V-Debian-Ubuntu-Intel-AMD.deb" "Marrow-$V-Debian-Ubuntu-ARM.deb" \
   "Marrow-$V-Fedora-RedHat-Intel-AMD.rpm" "Marrow-$V-Fedora-RedHat-ARM.rpm" \
@@ -80,5 +97,5 @@ if command -v sha256sum >/dev/null 2>&1; then sha256sum Marrow-"$V"-*; else shas
 mv checksums.tmp "Marrow-$V-checksums.txt"
 
 n=$(ls | wc -l | tr -d ' ')
-[ "$n" -eq 13 ] || { echo "dist/ should hold 13 files, it holds $n:" >&2; ls >&2; exit 1; }
+[ "$n" -eq "$want" ] || { echo "dist/ should hold $want files, it holds $n:" >&2; ls >&2; exit 1; }
 ls -l

@@ -32,6 +32,14 @@ contents:
     dst: /etc/marrow/marrow.env
     type: config|noreplace
     file_info: { mode: 0640 }
+  # The applications menu entry. It opens the service above in the browser and
+  # shows an icon for it; it does not start a second server.
+  - src: ./deploy/linux/marrow.desktop
+    dst: /usr/share/applications/marrow.desktop
+    file_info: { mode: 0644 }
+  - src: ./deploy/packaging/icons/marrow.png
+    dst: /usr/share/icons/hicolor/256x256/apps/marrow.png
+    file_info: { mode: 0644 }
 scripts:
   postinstall: ./deploy/packaging/postinstall.sh
   preremove: ./deploy/packaging/preremove.sh

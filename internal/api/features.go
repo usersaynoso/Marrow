@@ -11,4 +11,5 @@ func (s *Server) featureRoutes() {
 	s.portalRoutes()
 	s.taskRoutes()
 	s.phase3Routes()
+	s.desktopRoutes()
 }

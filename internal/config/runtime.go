@@ -16,6 +16,9 @@ type Runtime struct {
 	Arch        string `json:"arch"`    // amd64, arm64
 	Service     string `json:"service"` // systemd, launchd, windows-service, or ""
 	Version     string `json:"version"`
+	// Desktop is set by the desktop app: the server belongs to the signed-in
+	// user, with an icon and a start-at-sign-in switch.
+	Desktop bool `json:"desktop"`
 }
 
 // probe abstracts the filesystem and environment so detection is testable.

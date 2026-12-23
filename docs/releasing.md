@@ -14,9 +14,9 @@ A release is complete only when it carries all of these.
 | System | What is published |
 | --- | --- |
 | Docker, Intel and ARM | `ghcr.io/usersaynoso/marrow:<version>` and `:latest`, for `linux/amd64` and `linux/arm64` |
-| Windows | `Marrow-0.1.x-Windows-64-bit.zip` |
-| Mac, Apple silicon | `Marrow-0.1.x-macOS-Apple-Silicon.tar.gz` |
-| Mac, Intel | `Marrow-0.1.x-macOS-Intel.tar.gz` |
+| Windows | `Marrow-0.1.x-Windows-64-bit-Setup.exe`, the installer |
+| Mac, Apple silicon | `Marrow-0.1.x-macOS-Apple-Silicon.dmg`, a disk image holding `Marrow.app` |
+| Mac, Intel | `Marrow-0.1.x-macOS-Intel.dmg` |
 | Linux, Intel or AMD | `Marrow-0.1.x-Linux-Intel-AMD-64-bit.tar.gz` |
 | Linux, 64-bit ARM | `Marrow-0.1.x-Linux-ARM-64-bit.tar.gz` |
 | Linux, 32-bit ARM | `Marrow-0.1.x-Linux-ARM-32-bit.tar.gz` |
@@ -46,12 +46,13 @@ Once a release is published, the only copies worth keeping are the 13 files on t
 Pushing a tag named `v0.1.x` is the whole trigger. [.github/workflows/release.yml](../.github/workflows/release.yml) then:
 
 1. Refuses any tag that is not `v0.1.x`.
-2. Runs the tests.
-3. Builds the binaries for all six platforms and the six Linux packages.
-4. Names the files by system, and refuses to go on if any of the 13 is missing.
-5. Builds and pushes the Docker image for both architectures.
-6. Attaches the files to the GitHub release and marks it a pre-release. If the release already exists (with hand-written notes), it is kept and the files are added to it.
-7. Deletes the leftover build files (see below).
+2. Builds the Mac app for both chips and packs each into a disk image. This part runs on a Mac runner, because the menu bar icon is compiled against macOS and the disk image is made by `hdiutil`.
+3. Runs the tests.
+4. Builds the Linux and Windows programs, the Windows installer (with NSIS) and the six Linux packages, and collects the two Mac disk images.
+5. Names the files by system, and refuses to go on if any of the 13 is missing.
+6. Builds and pushes the Docker image for both architectures.
+7. Attaches the files to the GitHub release and marks it a pre-release. If the release already exists (with hand-written notes), it is kept and the files are added to it.
+8. Deletes the leftover build files (see above).
 
 Nothing is built or uploaded by hand. If a platform fails, fix the cause and release the next patch number; do not publish a partial release.
 
@@ -88,23 +89,41 @@ Nothing is built or uploaded by hand. If a platform fails, fix the cause and rel
 
 A release is not finished until both checks pass.
 
+## Installed programs, not loose binaries
+
+The Windows and Mac downloads are programs people install: an installer and an app in a disk image, each with an icon, a start-at-sign-in switch and an optional icon by the clock or in the menu bar. The Linux packages and archives add an applications menu entry. [Installing](install.md) describes what people get.
+
+Neither the Windows installer nor the Mac app is signed with a paid certificate, so Windows SmartScreen and macOS Gatekeeper warn the first time. The README tells people how to get past that. Signing needs the owner's own Apple Developer ID and Windows code-signing certificate; do not add either without being asked.
+
+The icons all come from the logo, `web/src/assets/marrow-logo.webp`, through [deploy/packaging/icons/make-icons.py](../deploy/packaging/icons/make-icons.py). Rerun it if the logo changes.
+
 ## Rehearsing locally
 
 The packaging can be run without publishing anything:
 
 ```bash
-make web && make dist VERSION=v0.1.1
+make web && make dist VERSION=v0.1.1 PLATFORMS="linux/amd64 linux/arm64 linux/arm windows/amd64"
+```
+
+```bash
+make installer VERSION=v0.1.1
 ```
 
 ```bash
 make package VERSION=v0.1.1 ARCH=amd64 && make package VERSION=v0.1.1 ARCH=arm64
 ```
 
+On a Mac, also build the two disk images:
+
+```bash
+make mac-app VERSION=v0.1.1
+```
+
 ```bash
 deploy/packaging/release-files.sh v0.1.1
 ```
 
-This needs [nfpm](https://nfpm.goreleaser.com) on your PATH. The 13 files land in `dist/`, which git ignores. Delete `dist/` afterwards.
+This needs [nfpm](https://nfpm.goreleaser.com) and [NSIS](https://nsis.sourceforge.io) (`makensis`) on your PATH. Anywhere but a Mac there are no disk images, so put `SKIP_MAC=1` in front of the last command; it then expects 11 files instead of 13. The files land in `dist/`, which git ignores. Delete `dist/` afterwards.
 
 ## The README screenshots
 

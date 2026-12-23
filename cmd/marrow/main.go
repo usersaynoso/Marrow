@@ -1,13 +1,16 @@
 // marrow is the server: REST + SSE API, background workers and the embedded
 // web interface in one binary. `marrow <command>` also runs any marrowctl
 // command, so `marrow auth reset` works inside a container that only ships
-// this binary.
+// this binary. `marrow desktop` runs the server as a desktop app, with an
+// icon in the menu bar or notification area; the Windows and Mac programs
+// do that when started with no arguments.
 package main
 
 import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -22,25 +25,46 @@ import (
 )
 
 func main() {
-	if len(os.Args) > 1 && (cli.Commands[os.Args[1]] || os.Args[1] == "-h" || os.Args[1] == "--help") {
-		os.Exit(cli.Run(os.Args[1:], os.Stdout, os.Stderr))
+	args := os.Args[1:]
+	if len(args) > 0 && (cli.Commands[args[0]] || args[0] == "-h" || args[0] == "--help") {
+		os.Exit(cli.Run(args, os.Stdout, os.Stderr))
 	}
-	if err := serve(); err != nil {
+	var err error
+	switch {
+	case len(args) > 0 && args[0] == "desktop":
+		err = runDesktop(args[1:])
+	case len(args) > 0 && args[0] == "serve":
+		err = runServer()
+	case len(args) > 0:
+		fmt.Fprintf(os.Stderr, "marrow: unknown command %q\n\n", args[0])
+		os.Exit(cli.Run([]string{"help"}, os.Stderr, os.Stderr) + 2)
+	case config.Mode == "desktop":
+		err = runDesktop(nil)
+	default:
+		err = runServer()
+	}
+	if err != nil {
 		fmt.Fprintln(os.Stderr, "marrow:", err)
 		os.Exit(1)
 	}
 }
 
-func serve() error {
-	cfg := config.Load()
+// runServer is the plain server: it runs until interrupted.
+func runServer() error {
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+	return serve(ctx, config.Load(), false, nil)
+}
+
+// serve runs the server until ctx is done. ready, when set, is called once
+// the address is bound and requests are being answered.
+func serve(ctx context.Context, cfg config.Config, desktopApp bool, ready func()) error {
 	a, err := app.New(cfg)
 	if err != nil {
 		return err
 	}
 	defer a.Close()
-
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	defer stop()
+	a.Runtime.Desktop = desktopApp
 	a.Start(ctx)
 
 	srv := &http.Server{
@@ -50,9 +74,16 @@ func serve() error {
 		IdleTimeout:       120 * time.Second,
 		// No WriteTimeout: SSE and media streams are long-lived.
 	}
+	ln, err := (&net.ListenConfig{}).Listen(ctx, "tcp", cfg.Addr)
+	if err != nil {
+		return err
+	}
 	errc := make(chan error, 1)
-	go func() { errc <- srv.ListenAndServe() }()
-	a.Log.Info("marrow started", "addr", cfg.Addr, "version", config.Version, "runtime", a.Runtime.Kind, "data", cfg.DataDir, "master_key", a.Box.Source)
+	go func() { errc <- srv.Serve(ln) }()
+	a.Log.Info("marrow started", "addr", cfg.Addr, "version", config.Version, "runtime", a.Runtime.Kind, "desktop", desktopApp, "data", cfg.DataDir, "master_key", a.Box.Source)
+	if ready != nil {
+		ready()
+	}
 
 	select {
 	case err := <-errc:
