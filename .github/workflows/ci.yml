@@ -8,6 +8,11 @@ on:
 permissions:
   contents: read
 
+env:
+  # No build record kept as an artifact for 90 days.
+  DOCKER_BUILD_RECORD_UPLOAD: false
+  DOCKER_BUILD_SUMMARY: false
+
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
@@ -67,7 +72,7 @@ jobs:
         with:
           name: web-dist
           path: web/dist
-          retention-days: 3
+          retention-days: 1 # only the later jobs in this run need it
 
   # Gate 8: Liquid Glass on WebGL2, Reduced Glass, and the CSS fallback when
   # the browser has no WebGL2 at all.
@@ -106,7 +111,7 @@ jobs:
           path: |
             web/playwright-report
             web/test-results
-          retention-days: 7
+          retention-days: 3
 
   build:
     name: Cross-compile and image

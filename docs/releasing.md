@@ -14,18 +14,32 @@ A release is complete only when it carries all of these.
 | System | What is published |
 | --- | --- |
 | Docker, Intel and ARM | `ghcr.io/usersaynoso/marrow:<version>` and `:latest`, for `linux/amd64` and `linux/arm64` |
-| Windows | `marrow-v0.1.x-windows-amd64.zip` |
-| Mac, Apple silicon | `marrow-v0.1.x-darwin-arm64.tar.gz` |
-| Mac, Intel | `marrow-v0.1.x-darwin-amd64.tar.gz` |
-| Linux, Intel | `marrow-v0.1.x-linux-amd64.tar.gz` |
-| Linux, 64-bit ARM | `marrow-v0.1.x-linux-arm64.tar.gz` |
-| Linux, 32-bit ARM | `marrow-v0.1.x-linux-arm.tar.gz` |
-| Debian and Ubuntu | two `.deb` packages (amd64, arm64) |
-| Fedora and Red Hat | two `.rpm` packages (x86_64, aarch64) |
-| Alpine | two `.apk` packages (x86_64, aarch64) |
-| Checksums | `SHA256SUMS` |
+| Windows | `Marrow-0.1.x-Windows-64-bit.zip` |
+| Mac, Apple silicon | `Marrow-0.1.x-macOS-Apple-Silicon.tar.gz` |
+| Mac, Intel | `Marrow-0.1.x-macOS-Intel.tar.gz` |
+| Linux, Intel or AMD | `Marrow-0.1.x-Linux-Intel-AMD-64-bit.tar.gz` |
+| Linux, 64-bit ARM | `Marrow-0.1.x-Linux-ARM-64-bit.tar.gz` |
+| Linux, 32-bit ARM | `Marrow-0.1.x-Linux-ARM-32-bit.tar.gz` |
+| Debian and Ubuntu | `Marrow-0.1.x-Debian-Ubuntu-Intel-AMD.deb` and `-ARM.deb` |
+| Fedora and Red Hat | `Marrow-0.1.x-Fedora-RedHat-Intel-AMD.rpm` and `-ARM.rpm` |
+| Alpine | `Marrow-0.1.x-Alpine-Intel-AMD.apk` and `-ARM.apk` |
+| Checksums | `Marrow-0.1.x-checksums.txt` |
 
 That is 13 files on the GitHub release, plus the Docker image.
+
+## File names say who they are for
+
+Someone who has never heard of "darwin" or "amd64" must be able to pick their download. So every file is named `Marrow-<version>-<system>-<chip>`, in the words people use: macOS, Windows, Debian-Ubuntu, Apple-Silicon, Intel-AMD, ARM. Never publish a file under a build tool's own name (`darwin-arm64`, `x86_64`, `aarch64`).
+
+The names are made in one place, [deploy/packaging/release-files.sh](../deploy/packaging/release-files.sh). Change them there and in the table above together.
+
+## No leftover build files
+
+Once a release is published, the only copies worth keeping are the 13 files on the release and the image in the registry. Everything else goes:
+
+- **On GitHub.** The Release workflow ends by deleting every Actions artifact and build cache in the repository. Docker build records are not saved at all, and CI keeps its own working files for a day (three for a failed browser test report).
+- **In the workflow.** `release-files.sh` removes the per-platform build folders as it packs them, so only the 13 named files are left to upload.
+- **On your machine.** A rehearsal fills `dist/`. Delete it when you are done: `rm -rf dist`. Never commit it (git ignores it).
 
 ## How a release is made
 
@@ -34,9 +48,10 @@ Pushing a tag named `v0.1.x` is the whole trigger. [.github/workflows/release.ym
 1. Refuses any tag that is not `v0.1.x`.
 2. Runs the tests.
 3. Builds the binaries for all six platforms and the six Linux packages.
-4. Refuses to go on if any of the 13 files is missing.
+4. Names the files by system, and refuses to go on if any of the 13 is missing.
 5. Builds and pushes the Docker image for both architectures.
 6. Attaches the files to the GitHub release and marks it a pre-release. If the release already exists (with hand-written notes), it is kept and the files are added to it.
+7. Deletes the leftover build files (see below).
 
 Nothing is built or uploaded by hand. If a platform fails, fix the cause and release the next patch number; do not publish a partial release.
 
@@ -85,7 +100,11 @@ make web && make dist VERSION=v0.1.1
 make package VERSION=v0.1.1 ARCH=amd64 && make package VERSION=v0.1.1 ARCH=arm64
 ```
 
-This needs [nfpm](https://nfpm.goreleaser.com) on your PATH. The results land in `dist/`, which git ignores.
+```bash
+deploy/packaging/release-files.sh v0.1.1
+```
+
+This needs [nfpm](https://nfpm.goreleaser.com) on your PATH. The 13 files land in `dist/`, which git ignores. Delete `dist/` afterwards.
 
 ## The README screenshots
 

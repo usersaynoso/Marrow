@@ -107,13 +107,16 @@ Every release is published for all of these at once. Pick the one that matches y
 | Your system | What to download |
 | --- | --- |
 | Docker (any system, Intel or ARM) | Nothing: use the image `ghcr.io/usersaynoso/marrow` |
-| Windows | `marrow-…-windows-amd64.zip` |
-| Mac, Apple silicon (M1 and later) | `marrow-…-darwin-arm64.tar.gz` |
-| Mac, Intel | `marrow-…-darwin-amd64.tar.gz` |
-| Linux, Debian or Ubuntu | the `.deb` package |
-| Linux, Fedora or Red Hat | the `.rpm` package |
-| Linux, Alpine | the `.apk` package |
-| Linux, anything else | `marrow-…-linux-amd64.tar.gz`, `-arm64` or `-arm` (Raspberry Pi) |
+| Windows | `Marrow-…-Windows-64-bit.zip` |
+| Mac, Apple silicon (M1 and later) | `Marrow-…-macOS-Apple-Silicon.tar.gz` |
+| Mac, Intel | `Marrow-…-macOS-Intel.tar.gz` |
+| Linux, Debian or Ubuntu | `Marrow-…-Debian-Ubuntu-Intel-AMD.deb` |
+| Linux, Fedora or Red Hat | `Marrow-…-Fedora-RedHat-Intel-AMD.rpm` |
+| Linux, Alpine | `Marrow-…-Alpine-Intel-AMD.apk` |
+| Linux, anything else | `Marrow-…-Linux-Intel-AMD-64-bit.tar.gz` |
+| Raspberry Pi and other ARM machines | the file with `ARM` where the others say `Intel-AMD`: `Linux-ARM-64-bit`, or `Linux-ARM-32-bit` for an older Pi |
+
+Not sure whether a Mac is Apple silicon or Intel? Open the Apple menu and choose About This Mac. "Chip: Apple M…" means Apple silicon; "Processor: Intel" means Intel.
 
 ### Docker
 
