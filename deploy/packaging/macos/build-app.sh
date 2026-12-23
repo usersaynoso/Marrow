@@ -4,7 +4,8 @@
 #   dist/Marrow-0.1.3-macOS-Apple-Silicon.dmg
 #   dist/Marrow-0.1.3-macOS-Intel.dmg
 #
-# Each holds Marrow.app and a shortcut to Applications to drag it onto. It has
+# Each holds Marrow.app, a shortcut to Applications to drag it onto, and
+# "Read Me First.txt", which says how to get past the Mac's warning. It has
 # to run on a Mac: the menu bar icon is built against macOS itself (cgo), and
 # the disk image is made by hdiutil. Run "make web" first, then
 #
@@ -12,7 +13,8 @@
 #
 # The app is signed "ad hoc", which lets it run on Apple silicon but is not an
 # Apple Developer ID: the first time, people have to allow it under System
-# Settings, Privacy & Security. docs/install.md tells them how.
+# Settings, Privacy & Security. "Read Me First.txt" in the disk image and
+# docs/install.md tell them how; keep the two in step.
 set -eu
 
 [ $# -eq 1 ] || { echo "usage: $0 v0.1.x" >&2; exit 2; }
@@ -36,6 +38,7 @@ build() { # build <go arch> <name on the release>
   cp deploy/packaging/icons/marrow.icns "$app/Contents/Resources/marrow.icns"
   codesign --force --deep --sign - "$app"
   ln -s /Applications "$stage/Applications"
+  cp "deploy/packaging/macos/Read Me First.txt" "$stage/Read Me First.txt"
   mkdir -p dist
   hdiutil create -quiet -ov -volname Marrow -srcfolder "$stage" -format UDZO "dist/Marrow-$V-macOS-$2.dmg"
 }

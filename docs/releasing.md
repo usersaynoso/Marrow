@@ -15,7 +15,7 @@ A release is complete only when it carries all of these.
 | --- | --- |
 | Docker, Intel and ARM | `ghcr.io/usersaynoso/marrow:<version>` and `:latest`, for `linux/amd64` and `linux/arm64` |
 | Windows | `Marrow-0.1.x-Windows-64-bit-Setup.exe`, the installer |
-| Mac, Apple silicon | `Marrow-0.1.x-macOS-Apple-Silicon.dmg`, a disk image holding `Marrow.app` |
+| Mac, Apple silicon | `Marrow-0.1.x-macOS-Apple-Silicon.dmg`, a disk image holding `Marrow.app` and `Read Me First.txt` (how to get past the Mac's warning about an unsigned app) |
 | Mac, Intel | `Marrow-0.1.x-macOS-Intel.dmg` |
 | Linux, Intel or AMD | `Marrow-0.1.x-Linux-Intel-AMD-64-bit.tar.gz` |
 | Linux, 64-bit ARM | `Marrow-0.1.x-Linux-ARM-64-bit.tar.gz` |

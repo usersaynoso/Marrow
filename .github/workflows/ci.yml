@@ -165,6 +165,7 @@ jobs:
         run: |
           hdiutil attach -nobrowse -readonly -mountpoint "$RUNNER_TEMP/marrow" dist/Marrow-0.1.0-macOS-Apple-Silicon.dmg
           test -L "$RUNNER_TEMP/marrow/Applications"
+          test -s "$RUNNER_TEMP/marrow/Read Me First.txt"
           codesign --verify --deep "$RUNNER_TEMP/marrow/Marrow.app"
           export MARROW_DATA_DIR="$RUNNER_TEMP/data" MARROW_ADDR=127.0.0.1:17373 HOME="$RUNNER_TEMP/home"
           mkdir -p "$HOME"

@@ -140,7 +140,7 @@ The installer is not signed, so Windows may say "Windows protected your PC". Cho
 2. Open Marrow from Applications. It has no window of its own: it puts an icon in the menu bar and opens in your browser.
 3. To have it start by itself, click the menu bar icon and choose **Start Marrow when I sign in**.
 
-The app is not signed by Apple, so the first time macOS will refuse to open it. Open System Settings, Privacy & Security, scroll down to the message about Marrow and choose **Open Anyway**.
+The app is not signed by Apple, so the first time macOS will refuse to open it. Open System Settings, Privacy & Security, scroll down to the message about Marrow and choose **Open Anyway**. The same steps are in **Read Me First** inside the disk image.
 
 ### Linux packages
 

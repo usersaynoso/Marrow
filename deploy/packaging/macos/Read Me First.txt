@@ -1,0 +1,20 @@
+MARROW: READ ME FIRST
+
+The first time you open Marrow, your Mac will refuse. That is expected:
+Marrow is not signed by Apple. You only have to allow it once.
+
+1. Drag Marrow onto Applications.
+
+2. Open Marrow from Applications. Your Mac says it could not check the
+   app. Choose Done. Do not choose Move to Bin.
+
+3. Open System Settings, then Privacy & Security, and scroll down to
+   Security.
+
+4. Next to the message about Marrow, choose Open Anyway. Enter your
+   password if asked, then choose Open Anyway again.
+
+Marrow now opens like any other app. It has no window of its own: look
+for its icon in the menu bar, and it opens in your browser.
+
+Full instructions: https://github.com/usersaynoso/Marrow#readme
