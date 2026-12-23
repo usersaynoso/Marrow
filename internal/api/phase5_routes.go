@@ -552,8 +552,16 @@ func (s *Server) searchInBackground(ids []int64, upgrades bool) {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Hour)
 		defer cancel()
-		grabbed, failed := 0, 0
+		grabbed, failed, skipped := 0, 0, 0
 		for _, id := range ids {
+			// A search of many titles at once leaves unmonitored ones alone:
+			// "search all" must not fetch what the owner chose not to. One
+			// title searched on its own page is a different matter.
+			var monitored bool
+			if err := s.DB.QueryRowContext(ctx, `SELECT monitored FROM media_items WHERE id = ?`, id).Scan(&monitored); err != nil || !monitored {
+				skipped++
+				continue
+			}
 			out, err := s.Engine.SearchItem(ctx, id, upgrades)
 			if err != nil {
 				failed++
@@ -565,7 +573,10 @@ func (s *Server) searchInBackground(ids []int64, upgrades bool) {
 			}
 			grabbed += len(out.Grabbed)
 		}
-		msg := fmt.Sprintf("%d titles searched, %d releases grabbed", len(ids), grabbed)
+		msg := fmt.Sprintf("%d titles searched, %d releases grabbed", len(ids)-skipped, grabbed)
+		if skipped > 0 {
+			msg += fmt.Sprintf(", %d not monitored and left alone", skipped)
+		}
 		if failed > 0 {
 			msg += fmt.Sprintf(", %d searches failed", failed)
 		}

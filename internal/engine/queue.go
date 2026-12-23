@@ -556,7 +556,7 @@ func (e *Engine) grabFromFeed(ctx context.Context, itemID int64, results []index
 		if active > 0 {
 			return nil
 		}
-		cands, err := e.evaluate(ctx, it, p, nil, nil, results, cfg, false)
+		cands, err := e.evaluate(ctx, it, p, nil, nil, results, cfg)
 		if err != nil {
 			return err
 		}
@@ -579,7 +579,7 @@ func (e *Engine) grabFromFeed(ctx context.Context, itemID int64, results []index
 	if len(want) == 0 {
 		return nil
 	}
-	cands, err := e.evaluate(ctx, it, p, eps, want, results, cfg, false)
+	cands, err := e.evaluate(ctx, it, p, eps, want, results, cfg)
 	if err != nil {
 		return err
 	}
@@ -610,8 +610,55 @@ func (e *Engine) grabFromFeed(ctx context.Context, itemID int64, results []index
 
 // ---- scheduled searching
 
+// shrinkEvery is how often a title already in the library is searched again
+// for a smaller copy. Rarely: each look costs every indexer a request.
+const shrinkEvery = 7 * 24 * time.Hour
+
+// shrinkable lists titles that have their files, sit on a preset that takes
+// a smaller copy, and have not been searched for a week, oldest search first.
+func (e *Engine) shrinkable(ctx context.Context, limit int) []int64 {
+	if limit <= 0 {
+		return nil
+	}
+	presets, err := e.Presets.List(ctx)
+	if err != nil || len(presets) == 0 {
+		return nil
+	}
+	var marks []string
+	var args []any
+	for _, p := range presets {
+		if p.TieBreakers.SmallerReplaces {
+			marks = append(marks, "?")
+			args = append(args, p.ID)
+		}
+	}
+	if len(marks) == 0 {
+		return nil
+	}
+	where := `preset_id IN (` + strings.Join(marks, ",") + `)`
+	if presets[0].TieBreakers.SmallerReplaces {
+		// A title with no preset of its own uses the first one.
+		where = `(` + where + ` OR preset_id IS NULL)`
+	}
+	args = append(args, e.Now().Add(-shrinkEvery).Unix(), limit)
+	rows, err := e.DB.QueryContext(ctx, `SELECT id FROM media_items WHERE monitored = 1 AND media_type IN ('movie','tv') AND status = 'available' AND `+where+` AND (last_search_at IS NULL OR last_search_at < ?) ORDER BY COALESCE(last_search_at, 0), id LIMIT ?`, args...)
+	if err != nil {
+		return nil
+	}
+	defer rows.Close()
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err == nil {
+			ids = append(ids, id)
+		}
+	}
+	return ids
+}
+
 // SearchWanted searches a batch of missing titles that have not been
-// searched recently, oldest search first.
+// searched recently, oldest search first. Room left in the batch goes to
+// titles whose preset takes a smaller copy of what they already have.
 func (e *Engine) SearchWanted(ctx context.Context, limit int) error {
 	var n int
 	if err := e.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM indexers WHERE enabled = 1 AND search_enabled = 1`).Scan(&n); err != nil || n == 0 {
@@ -631,11 +678,13 @@ func (e *Engine) SearchWanted(ctx context.Context, limit int) error {
 		}
 	}
 	rows.Close()
-	for _, id := range ids {
+	missing := len(ids)
+	ids = append(ids, e.shrinkable(ctx, limit-missing)...)
+	for i, id := range ids {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		if _, err := e.SearchItem(ctx, id, false); err != nil {
+		if _, err := e.SearchItem(ctx, id, i >= missing); err != nil {
 			if errors.Is(err, ErrNoIndexers) {
 				return nil
 			}

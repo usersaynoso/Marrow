@@ -46,8 +46,9 @@ type TieBreakers struct {
 	Health          bool     `json:"health"`           // swarm or Usenet health
 	TrustedGroups   []string `json:"trusted_groups"`
 	AvoidGroups     []string `json:"avoid_groups"`
-	// SmallerReplaces lets a search asked for by hand swap a file for a copy
-	// of the same quality step that is a good deal smaller (see SmallerEnough).
+	// SmallerReplaces lets a search swap a file for a copy of the same
+	// quality step that is a good deal smaller (see SmallerEnough). It cannot
+	// go round for ever: each swap has to save at least a fifth.
 	SmallerReplaces bool `json:"smaller_replaces"`
 }
 
@@ -111,10 +112,6 @@ type Context struct {
 	CurrentTier *int
 	// CurrentBytes is the size of what is on disk (a pack: the sum); 0 when unknown.
 	CurrentBytes int64
-	// AllowSmaller is set for a search someone asked for by hand. Only then
-	// may a preset's "replace with a smaller copy" apply: left to automatic
-	// searches it would fetch the library again and again.
-	AllowSmaller bool
 	// HomeReleaseDate is the earliest digital or physical release (ISO date).
 	// A web or disc source before it is treated as a suspected fake.
 	HomeReleaseDate     string
@@ -360,7 +357,7 @@ func Evaluate(p *Preset, c *Candidate, ctx Context) Decision {
 	// ---- upgrade rules.
 	if ctx.CurrentTier != nil && d.Tier >= 0 {
 		cur := *ctx.CurrentTier
-		shrink := ctx.AllowSmaller && p.TieBreakers.SmallerReplaces && d.Tier == cur
+		shrink := p.TieBreakers.SmallerReplaces && d.Tier == cur
 		switch {
 		case shrink && SmallerEnough(c.SizeBytes, ctx.CurrentBytes):
 			// The same quality in a good deal less space: wanted.

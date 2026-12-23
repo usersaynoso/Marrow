@@ -7,7 +7,7 @@ import (
 
 // "Replace with a smaller copy": a release of the same quality step that is a
 // good deal smaller than the file on disk may take its place, but only when
-// the preset says so and the search was asked for by hand.
+// the preset says so.
 func TestSmallerCopyReplaces(t *testing.T) {
 	p := Builtins()[1] // Balanced; WEB-DL 1080p is tier 3, the cutoff
 	held := Context{RuntimeSeconds: 7200, OriginalLanguage: "en", CurrentTier: ip(3), CurrentBytes: 10 * gib}
@@ -15,18 +15,13 @@ func TestSmallerCopyReplaces(t *testing.T) {
 
 	// Off (the default): the same step is never an upgrade, whatever its size.
 	byHand := held
-	byHand.AllowSmaller = true
 	if d := Evaluate(p, small, byHand); d.Accepted {
 		t.Fatal("the toggle is off: a smaller copy must not replace the file")
 	}
 
 	p.TieBreakers.SmallerReplaces = true
-	// On, but an automatic search: still refused, or the library would be fetched again and again.
-	if d := Evaluate(p, small, held); d.Accepted {
-		t.Fatal("an automatic search must never swap a file for a smaller one")
-	}
-	// On, by hand: 6 GB replaces 10 GB.
-	if d := Evaluate(p, small, byHand); !d.Accepted {
+	// On: 6 GB replaces 10 GB, in any search, scheduled or asked for.
+	if d := Evaluate(p, small, held); !d.Accepted {
 		t.Fatalf("a much smaller copy of the same quality should be accepted: %v", d.Rejections)
 	}
 	// 9 GB is not at least a fifth smaller.
@@ -54,7 +49,7 @@ func TestSmallerCopyReplaces(t *testing.T) {
 	if !first.Accepted {
 		t.Skipf("the flagship preset does not take this release at all: %v", first.Rejections)
 	}
-	on := Context{RuntimeSeconds: 7200, OriginalLanguage: "en", CurrentTier: ip(first.Tier), CurrentBytes: 10 * gib, AllowSmaller: true}
+	on := Context{RuntimeSeconds: 7200, OriginalLanguage: "en", CurrentTier: ip(first.Tier), CurrentBytes: 10 * gib}
 	if d := Evaluate(stop, small, on); !d.Accepted {
 		t.Fatalf("a smaller copy should replace the file even with upgrades off: %v", d.Rejections)
 	}

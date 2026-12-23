@@ -1,14 +1,16 @@
 import { agents } from '@/lib/credits'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Copy, Download, ExternalLink, RefreshCw } from 'lucide-react'
-import { useEffect } from 'react'
+import { Copy, Download, ExternalLink, RefreshCw, ScrollText } from 'lucide-react'
+import { useEffect, useState } from 'react'
 
 import { api, errorMessage } from '@/lib/api'
 import { copyText } from '@/lib/clipboard'
-import { fmtAgo, fmtBytes } from '@/lib/format'
+import { fmtAgo, fmtBytes, fmtIsoDate } from '@/lib/format'
 import { useMe, useRuntime } from '@/lib/session'
 import { useTheme } from '@/lib/theme'
 import { Badge, Button, ErrorNote, Field, Note, Panel, Section, Select, Spinner, Toggle } from '@/ui/kit'
+import { Notes } from '@/ui/notes'
+import { Modal } from '@/ui/overlay'
 import { notify } from '@/ui/toast'
 
 const kindName: Record<string, string> = { docker: 'Docker container', podman: 'Podman container', kubernetes: 'Kubernetes pod', lxc: 'LXC container', bare: 'Installed on the host' }
@@ -78,7 +80,8 @@ function ThisComputer({ os }: { os: string }) {
 }
 
 type Release = { version: string; beta: boolean; page: string; published: string; file: string; file_url: string; file_size: number; docker_pull: string }
-type UpdateStatus = { current: string; channel: 'stable' | 'beta'; checked_at: number; latest: Release | null; available: boolean; error: string }
+type ReleaseNote = { version: string; beta: boolean; published: string; page: string; body: string }
+type UpdateStatus = { current: string; channel: 'stable' | 'beta'; checked_at: number; latest: Release | null; available: boolean; error: string; notes?: ReleaseNote[] }
 
 /** Whether a newer Marrow is out, on the channel the admin chose, and how to get it on this computer. */
 function Updates() {
@@ -96,6 +99,8 @@ function Updates() {
   const d = q.data
   const busy = isPending || channel.isPending
   const r = d?.latest
+  const [showNotes, setShowNotes] = useState(false)
+  const notes = d?.notes ?? []
   return (
     <Section title="Updates" description="Marrow looks for a newer release twice a day. It tells you; it does not install anything by itself.">
       <Panel className="space-y-4 p-5">
@@ -152,9 +157,9 @@ function Updates() {
                       </Button>
                     </a>
                   )}
-                  <a href={r.page} target="_blank" rel="noreferrer">
-                    <Button icon={<ExternalLink />}>What is new</Button>
-                  </a>
+                  <Button icon={<ScrollText />} onClick={() => setShowNotes(true)}>
+                    What is new
+                  </Button>
                 </div>
               </div>
             ) : (
@@ -164,6 +169,44 @@ function Updates() {
           </>
         )}
       </Panel>
+      <Modal
+        open={showNotes}
+        onClose={() => setShowNotes(false)}
+        wide
+        title="What is new"
+        description={d && notes.length > 1 ? `${notes.length} releases since ${d.current}, newest first.` : undefined}
+        footer={
+          <>
+            {r && (
+              <a href={r.page} target="_blank" rel="noreferrer">
+                <Button variant="quiet" icon={<ExternalLink />}>
+                  Open on GitHub
+                </Button>
+              </a>
+            )}
+            <Button variant="primary" onClick={() => setShowNotes(false)}>
+              Close
+            </Button>
+          </>
+        }
+      >
+        {notes.length === 0 ? (
+          <p className="text-sm text-muted">No release notes were found. The release page on GitHub has the details.</p>
+        ) : (
+          <div className="max-h-[60vh] divide-y divide-line overflow-y-auto pr-1">
+            {notes.map((n) => (
+              <section key={n.version} className="py-4 first:pt-0 last:pb-0">
+                <h3 className="mb-2 flex flex-wrap items-center gap-2 text-[15px] font-semibold">
+                  Marrow {n.version}
+                  {n.beta && <Badge tone="warn">Beta</Badge>}
+                  {n.published && <span className="text-[13px] font-normal text-muted">{fmtIsoDate(n.published)}</span>}
+                </h3>
+                {n.body ? <Notes body={n.body} /> : <p className="text-sm text-muted">This release came without notes.</p>}
+              </section>
+            ))}
+          </div>
+        )}
+      </Modal>
     </Section>
   )
 }

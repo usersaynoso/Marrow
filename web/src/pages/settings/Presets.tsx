@@ -233,7 +233,7 @@ function Editor({ initial, onClose }: { initial: Preset | null; onClose: () => v
           checked={!!tb.smaller_replaces}
           onChange={(on) => setTB({ smaller_replaces: on })}
           label="Replace with a smaller copy"
-          description="When you search a title for an upgrade, or pick a release yourself, a copy of the same quality that is at least a fifth smaller takes the file's place. Never done automatically. The old file goes to the trash."
+          description="A copy of the same quality that is at least a fifth smaller takes the file's place. Marrow looks for one by itself, about once a week for each title, and whenever you search a title for an upgrade. The old file goes to the trash."
         />
         {p.upgrade_enabled && p.ladder.length > 1 && (
           <Field label="Stop upgrading at">

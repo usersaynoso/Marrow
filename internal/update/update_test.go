@@ -13,11 +13,11 @@ import (
 
 const releases = `[
  {"tag_name":"v0.1.5","draft":true,"prerelease":false,"html_url":"https://example.test/r/0.1.5","assets":[]},
- {"tag_name":"v0.1.4","prerelease":true,"html_url":"https://example.test/r/0.1.4","published_at":"2026-12-24T10:00:00Z","assets":[
+ {"tag_name":"v0.1.4","prerelease":true,"html_url":"https://example.test/r/0.1.4","published_at":"2026-12-24T10:00:00Z","body":"## Fixed\r\n\r\n- Four\r\n","assets":[
    {"name":"Marrow-0.1.4-macOS-Apple-Silicon.dmg","browser_download_url":"https://example.test/d/mac.dmg","size":123},
    {"name":"Marrow-0.1.4-Linux-Intel-AMD-64-bit.tar.gz","browser_download_url":"https://example.test/d/linux.tar.gz","size":456}]},
- {"tag_name":"v0.1.10","prerelease":true,"html_url":"https://example.test/r/0.1.10","assets":[]},
- {"tag_name":"v0.1.3","prerelease":false,"html_url":"https://example.test/r/0.1.3","assets":[
+ {"tag_name":"v0.1.10","prerelease":true,"html_url":"https://example.test/r/0.1.10","body":"Ten","assets":[]},
+ {"tag_name":"v0.1.3","prerelease":false,"html_url":"https://example.test/r/0.1.3","body":"Three","assets":[
    {"name":"Marrow-0.1.3-macOS-Apple-Silicon.dmg","browser_download_url":"https://example.test/d/mac3.dmg","size":99}]},
  {"tag_name":"nightly","prerelease":true,"assets":[]}
 ]`
@@ -142,5 +142,48 @@ func TestFileFor(t *testing.T) {
 		if got := FileFor("0.1.3", goos, goarch); got != want {
 			t.Errorf("%s: %q", sys, got)
 		}
+	}
+}
+
+// Every release newer than this one has its notes shown, newest first, and
+// only releases on the chosen channel.
+func TestNotesForEveryNewerRelease(t *testing.T) {
+	ctx := context.Background()
+	s, _ := newService(t, config.Runtime{Version: "0.1.2", OS: "linux", Arch: "amd64"}, releases, 200)
+	if got := s.Status(ctx).Notes; got == nil || len(got) != 0 {
+		t.Fatalf("before any check: %+v", got)
+	}
+	st, _ := s.Check(ctx)
+	if len(st.Notes) != 1 || st.Notes[0].Version != "0.1.3" || st.Notes[0].Body != "Three" || st.Notes[0].Beta {
+		t.Fatalf("stable notes: %+v", st.Notes)
+	}
+	if err := s.SaveConfig(ctx, Config{Channel: Beta}); err != nil {
+		t.Fatal(err)
+	}
+	st, _ = s.Check(ctx)
+	var order []string
+	for _, n := range st.Notes {
+		order = append(order, n.Version)
+	}
+	if len(order) != 3 || order[0] != "0.1.10" || order[1] != "0.1.4" || order[2] != "0.1.3" {
+		t.Fatalf("beta notes, newest first: %v", order)
+	}
+	if n := st.Notes[1]; n.Body != "## Fixed\n\n- Four" || !n.Beta || n.Page != "https://example.test/r/0.1.4" || n.Published == "" {
+		t.Fatalf("0.1.4: %+v", n)
+	}
+	if got := s.Status(ctx).Notes; len(got) != 3 {
+		t.Fatalf("the notes are remembered with the check: %+v", got)
+	}
+
+	// Already on the newest: nothing to show.
+	up, _ := newService(t, config.Runtime{Version: "0.1.10"}, releases, 200)
+	_ = up.SaveConfig(ctx, Config{Channel: Beta})
+	if st, _ := up.Check(ctx); st.Notes == nil || len(st.Notes) != 0 {
+		t.Fatalf("up to date: %+v", st.Notes)
+	}
+	// GitHub out of reach: an empty list, never null.
+	down, _ := newService(t, config.Runtime{Version: "0.1.2"}, "nope", 500)
+	if st, _ := down.Check(ctx); st.Notes == nil || len(st.Notes) != 0 {
+		t.Fatalf("after a failed check: %+v", st.Notes)
 	}
 }

@@ -243,10 +243,7 @@ func blocked(set map[string]bool, r *indexer.Result) bool {
 
 // evaluate turns raw results into candidates for a movie, or for the given
 // TV episodes (want). Results for other things are dropped.
-//
-// byHand says someone asked for this search: only then may a preset's
-// "replace with a smaller copy" apply.
-func (e *Engine) evaluate(ctx context.Context, it *item, p *scoring.Preset, eps []*episode, want map[int64]bool, results []indexer.Result, cfg Config, byHand bool) ([]Candidate, error) {
+func (e *Engine) evaluate(ctx context.Context, it *item, p *scoring.Preset, eps []*episode, want map[int64]bool, results []indexer.Result, cfg Config) ([]Candidate, error) {
 	blocks, err := e.blockset(ctx, it.ID)
 	if err != nil {
 		return nil, err
@@ -274,7 +271,7 @@ func (e *Engine) evaluate(ctx context.Context, it *item, p *scoring.Preset, eps 
 		if !it.titleOK(rel) {
 			continue
 		}
-		sctx := scoring.Context{OriginalLanguage: it.Language, HomeReleaseDate: it.HomeDate, UsenetRetentionDays: cfg.UsenetRetentionDays, Now: now, AllowSmaller: byHand}
+		sctx := scoring.Context{OriginalLanguage: it.Language, HomeReleaseDate: it.HomeDate, UsenetRetentionDays: cfg.UsenetRetentionDays, Now: now}
 		c := Candidate{Result: r, Parsed: rel, EpisodeIDs: []int64{}}
 		var extra []string
 		if it.MediaType == "movie" {
@@ -415,7 +412,7 @@ func (e *Engine) Candidates(ctx context.Context, t Target) ([]Candidate, []strin
 	if err != nil {
 		return nil, warnings, err
 	}
-	cands, err := e.evaluate(ctx, it, p, eps, want, results, cfg, true)
+	cands, err := e.evaluate(ctx, it, p, eps, want, results, cfg)
 	return cands, warnings, err
 }
 
@@ -532,17 +529,16 @@ const maxEpisodeSearches = 40
 // release for each piece. upgrades also looks for better copies of what is
 // already there.
 func (e *Engine) SearchItem(ctx context.Context, itemID int64, upgrades bool) (*Outcome, error) {
-	return e.searchItem(ctx, itemID, upgrades, false)
+	return e.searchItem(ctx, itemID, upgrades)
 }
 
-// SearchForBetter is SearchItem with upgrades, asked for by hand for one
-// title: where its preset allows, a much smaller copy of the same quality
-// also counts as better.
+// SearchForBetter is SearchItem with upgrades: where the title's preset
+// allows, a much smaller copy of the same quality also counts as better.
 func (e *Engine) SearchForBetter(ctx context.Context, itemID int64) (*Outcome, error) {
-	return e.searchItem(ctx, itemID, true, true)
+	return e.searchItem(ctx, itemID, true)
 }
 
-func (e *Engine) searchItem(ctx context.Context, itemID int64, upgrades, byHand bool) (*Outcome, error) {
+func (e *Engine) searchItem(ctx context.Context, itemID int64, upgrades bool) (*Outcome, error) {
 	unlock := e.lockItem(itemID)
 	defer unlock()
 	out := &Outcome{Grabbed: []string{}, Warnings: []string{}}
@@ -580,7 +576,7 @@ func (e *Engine) searchItem(ctx context.Context, itemID int64, upgrades, byHand 
 			return out, err
 		}
 		out.Searched = 1
-		cands, err := e.evaluate(ctx, it, p, nil, nil, results, cfg, byHand)
+		cands, err := e.evaluate(ctx, it, p, nil, nil, results, cfg)
 		if err != nil {
 			return out, err
 		}
@@ -602,7 +598,7 @@ func (e *Engine) searchItem(ctx context.Context, itemID int64, upgrades, byHand 
 		if ep.Tier == nil {
 			return true
 		}
-		return upgrades && ((p.UpgradeEnabled && !p.CutoffMet(*ep.Tier)) || (byHand && p.TieBreakers.SmallerReplaces))
+		return upgrades && ((p.UpgradeEnabled && !p.CutoffMet(*ep.Tier)) || p.TieBreakers.SmallerReplaces)
 	}
 	bySeason := map[int][]*episode{}
 	var seasons []int
@@ -644,7 +640,7 @@ func (e *Engine) searchItem(ctx context.Context, itemID int64, upgrades, byHand 
 				return out, err
 			}
 			out.Searched++
-			cands, err := e.evaluate(ctx, it, p, eps, want, results, cfg, byHand)
+			cands, err := e.evaluate(ctx, it, p, eps, want, results, cfg)
 			if err != nil {
 				return out, err
 			}
@@ -692,7 +688,7 @@ func (e *Engine) searchItem(ctx context.Context, itemID int64, upgrades, byHand 
 				return out, err
 			}
 			out.Searched++
-			cands, err := e.evaluate(ctx, it, p, eps, map[int64]bool{ep.ID: true}, results, cfg, byHand)
+			cands, err := e.evaluate(ctx, it, p, eps, map[int64]bool{ep.ID: true}, results, cfg)
 			if err != nil {
 				return out, err
 			}

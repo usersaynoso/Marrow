@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -59,7 +60,22 @@ type Status struct {
 	Latest    *Release `json:"latest"`     // newest release on the channel, nil when it has none
 	Available bool     `json:"available"`  // Latest is newer than Current
 	Error     string   `json:"error"`
+	// Notes are the release notes of every release on the channel that is
+	// newer than Current, newest first. Empty when there is nothing newer.
+	Notes []Note `json:"notes"`
 }
+
+// Note is what one release says about itself.
+type Note struct {
+	Version   string `json:"version"`
+	Beta      bool   `json:"beta"`
+	Published string `json:"published"`
+	Page      string `json:"page"`
+	Body      string `json:"body"` // Markdown, as written on the release
+}
+
+// maxNote caps one release's notes: they are shown, not stored.
+const maxNote = 20000
 
 // Service checks for releases.
 type Service struct {
@@ -97,6 +113,9 @@ func (s *Service) Status(ctx context.Context) Status {
 	defer s.mu.Unlock()
 	st := s.status
 	st.Current, st.Channel = s.Runtime.Version, s.Config(ctx).Channel
+	if st.Notes == nil {
+		st.Notes = []Note{}
+	}
 	return st
 }
 
@@ -106,6 +125,7 @@ type ghRelease struct {
 	Prerelease bool   `json:"prerelease"`
 	Page       string `json:"html_url"`
 	Published  string `json:"published_at"`
+	Body       string `json:"body"`
 	Assets     []struct {
 		Name string `json:"name"`
 		URL  string `json:"browser_download_url"`
@@ -116,13 +136,14 @@ type ghRelease struct {
 // Check asks GitHub for the releases and remembers the answer.
 func (s *Service) Check(ctx context.Context) (Status, error) {
 	cfg := s.Config(ctx)
-	st := Status{Current: s.Runtime.Version, Channel: cfg.Channel, CheckedAt: time.Now().Unix()}
+	st := Status{Current: s.Runtime.Version, Channel: cfg.Channel, CheckedAt: time.Now().Unix(), Notes: []Note{}}
 	list, err := s.fetch(ctx)
 	if err != nil {
 		st.Error = err.Error()
 	} else {
 		st.Latest = s.newest(list, cfg.Channel)
 		st.Available = st.Latest != nil && Newer(st.Latest.Version, st.Current)
+		st.Notes = notes(list, cfg.Channel, st.Current)
 	}
 	s.mu.Lock()
 	s.status = st
@@ -170,6 +191,27 @@ func (s *Service) fetch(ctx context.Context) ([]ghRelease, error) {
 		return nil, errors.New("GitHub's list of releases could not be read")
 	}
 	return list, nil
+}
+
+// notes collects the notes of every release on the channel newer than
+// current, newest first.
+func notes(list []ghRelease, channel, current string) []Note {
+	out := []Note{}
+	for _, r := range list {
+		if r.Draft || (channel == Stable && r.Prerelease) {
+			continue
+		}
+		if _, ok := parse(r.Tag); !ok || !Newer(r.Tag, current) {
+			continue
+		}
+		body := strings.TrimSpace(strings.ReplaceAll(r.Body, "\r\n", "\n"))
+		if len(body) > maxNote {
+			body = strings.ToValidUTF8(body[:maxNote], "") + "\n\n…"
+		}
+		out = append(out, Note{Version: strings.TrimPrefix(r.Tag, "v"), Beta: r.Prerelease, Published: r.Published, Page: r.Page, Body: body})
+	}
+	sort.SliceStable(out, func(i, j int) bool { return Newer(out[i].Version, out[j].Version) })
+	return out
 }
 
 // newest picks the highest version on the channel.
