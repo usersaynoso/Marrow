@@ -14,7 +14,7 @@ export function SettingsPage() {
   const groups = [...new Set(visible.map((s) => s.group))]
   // The list scrolls on its own: keep the open section's link in sight.
   const navRef = useRef<HTMLElement>(null)
-  useLayoutEffect(() => {
+  const reveal = () => {
     const nav = navRef.current
     const link = nav?.querySelector<HTMLElement>('[aria-current="page"]')
     if (!nav || !link) return
@@ -24,14 +24,23 @@ export function SettingsPage() {
     else if (l.bottom > n.bottom) nav.scrollTop += l.bottom - n.bottom + 8
     if (l.left < n.left) nav.scrollLeft -= n.left - l.left + 8
     else if (l.right > n.right) nav.scrollLeft += l.right - n.right + 8
-  }, [section])
+  }
+  useLayoutEffect(reveal, [section])
   // The list is as tall as the room under it. That room grows as the page title scrolls
   // away, so it is measured, not assumed: a fixed allowance left a gap under the list.
   useLayoutEffect(() => {
     const nav = navRef.current
     const page = nav?.closest('main')
     if (!nav || !page) return
-    const measure = () => nav.style.setProperty('--nav-top', `${Math.max(0, Math.round(nav.getBoundingClientRect().top))}px`)
+    let last = -1
+    const measure = () => {
+      const top = Math.max(0, Math.round(nav.getBoundingClientRect().top))
+      if (top === last) return
+      nav.style.setProperty('--nav-top', `${top}px`)
+      // A shorter list (the page went back to its top) can cut the open section's link off.
+      if (top > last) reveal()
+      last = top
+    }
     measure()
     page.addEventListener('scroll', measure, { passive: true })
     window.addEventListener('resize', measure)
