@@ -105,7 +105,7 @@ export function LibraryFilters({ type, noun, rows, shown, view, counted, onText,
           <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted" />
           <Input
             aria-label={`Filter ${noun}`}
-            aria-keyshortcuts="/"
+            aria-keyshortcuts={shortcuts ? '/' : undefined}
             placeholder="Filter by title"
             value={view.q}
             onChange={(e) => onText(e.target.value)}
@@ -125,7 +125,7 @@ export function LibraryFilters({ type, noun, rows, shown, view, counted, onText,
             >
               <X className="size-3.5" />
             </button>
-          ) : (
+          ) : !shortcuts ? null : (
             <kbd aria-hidden title="Press / to filter" className="pointer-events-none absolute top-1/2 right-2.5 hidden -translate-y-1/2 rounded-md border border-line px-1.5 font-sans text-[11px] text-muted lg:block">
               /
             </kbd>
