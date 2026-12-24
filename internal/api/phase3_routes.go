@@ -348,7 +348,8 @@ func (s *Server) queueRoutes() {
 			`+engine.BlockableSQL+` AS can_block,
 			EXISTS (SELECT 1 FROM blocklist b WHERE b.media_item_id = h.media_item_id AND b.release_title = h.release_title) AS blocked,
 			CASE WHEN h.event IN ('imported','upgraded') AND m.id IS NOT NULL AND h.details NOT LIKE '%"adopted":%'
-				THEN NOT EXISTS (SELECT 1 FROM media_files f WHERE f.media_item_id = h.media_item_id AND f.release_title = h.release_title AND f.trashed_at IS NULL) ELSE 0 END AS gone
+				THEN NOT EXISTS (SELECT 1 FROM media_files f WHERE f.media_item_id = h.media_item_id AND f.release_title = h.release_title AND f.trashed_at IS NULL) ELSE 0 END AS gone,
+			CASE WHEN h.event IN ('deleted','trashed') AND json_valid(h.details) THEN EXISTS (SELECT 1 FROM trash t WHERE t.id = json_extract(h.details, '$.trash_id')) ELSE 0 END AS in_trash
 			FROM grab_history h LEFT JOIN media_items m ON m.id = h.media_item_id WHERE `+where+` ORDER BY h.id DESC LIMIT ? OFFSET ?`, append(args, limit, offset)...)
 		if err != nil {
 			return err
@@ -357,7 +358,7 @@ func (s *Server) queueRoutes() {
 			return err
 		}
 		for _, row := range rows {
-			for _, k := range []string{"can_block", "blocked", "gone"} {
+			for _, k := range []string{"can_block", "blocked", "gone", "in_trash"} {
 				row[k] = row[k] == int64(1)
 			}
 			for _, k := range []string{"episode_ids", "details"} {

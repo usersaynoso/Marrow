@@ -171,22 +171,25 @@ test('filters set in quick succession are all kept', async ({ page }) => {
 })
 
 test('the history says when a file has gone, why and by whom', async ({ page }) => {
-  const entry = (id: number, event: string, details: Record<string, unknown>, over = {}) => ({ id, media_item_id: 1, event, release_title: 'A.Film.1080p', size_bytes: 1024 ** 3, score: 0, details, created_at: now, item_title: 'A Film', episode_label: '', can_block: false, blocked: false, gone: false, ...over })
+  const entry = (id: number, event: string, details: Record<string, unknown>, over = {}) => ({ id, media_item_id: 1, event, release_title: 'A.Film.1080p', size_bytes: 1024 ** 3, score: 0, details, created_at: now, item_title: 'A Film', episode_label: '', can_block: false, blocked: false, gone: false, in_trash: false, ...over })
   await page.route('**/api/v1/history/events?*', (r) => r.fulfill({ json: { imported: 1, deleted: 2, purged: 1 } }))
   await page.route('**/api/v1/history?*', (r) =>
     r.fulfill({
       json: [
         entry(4, 'purged', { reason: 'its time in the trash was up' }),
-        entry(3, 'deleted', { reason: 'deleted', by: 'leo', blocked: true, trash_until: now }),
+        entry(3, 'deleted', { reason: 'deleted', by: 'leo', blocked: true, trash_until: now }, { in_trash: true }),
         entry(2, 'deleted', { reason: 'gone from disk, but not deleted in Marrow' }),
         entry(1, 'imported', {}, { gone: true }),
+        entry(0, 'deleted', { reason: 'deleted', by: 'leo', trash_until: now }),
       ],
     }),
   )
   await page.goto('/activity?tab=history')
   await expect(page.getByRole('row').nth(1)).toContainText('Deleted for good')
   await expect(page.getByRole('row').nth(2)).toContainText('Deleted and blocked')
-  await expect(page.getByRole('row').nth(2)).toContainText('1.00 GB · deleted by leo · in the trash until')
+  await expect(page.getByRole('row').nth(2)).toContainText('1.00 GB · deleted by leo, in the trash until')
+  // One that has since left the trash is not said to be there still.
+  await expect(page.getByRole('row').nth(5)).toContainText(/deleted by leo, moved to the trash$/)
   await expect(page.getByRole('row').nth(4)).toContainText('No longer in the library')
   await expect(page.getByRole('button', { name: 'Deleted (2)' })).toBeVisible()
   await expect(page.getByRole('button', { name: 'Deleted for good (1)' })).toBeVisible()

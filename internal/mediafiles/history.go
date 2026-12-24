@@ -121,13 +121,14 @@ func (s *Service) alreadyGone(ctx context.Context, st fileStory) bool {
 }
 
 // recordRemoval writes the history entry for a file that has just gone.
-// kept says whether it is in the trash rather than deleted at once.
-func (s *Service) recordRemoval(ctx context.Context, st fileStory, why Removal, kept bool, cfg Config) {
-	if s.alreadyGone(ctx, st) {
+// trashID is its place in the trash, or 0 when it was deleted at once.
+func (s *Service) recordRemoval(ctx context.Context, st fileStory, why Removal, trashID int64, cfg Config) {
+	// A file that has just been put in the trash was there to be moved.
+	if trashID == 0 && s.alreadyGone(ctx, st) {
 		return
 	}
 	event, reason := eventDeleted, why.Why
-	if why.Reason == "upgraded" && kept {
+	if why.Reason == "upgraded" && trashID > 0 {
 		event = eventTrashed
 	}
 	if reason == "" {
@@ -137,7 +138,8 @@ func (s *Service) recordRemoval(ctx context.Context, st fileStory, why Removal, 
 		}
 	}
 	details := map[string]any{"reason": reason}
-	if kept {
+	if trashID > 0 {
+		details["trash_id"] = trashID
 		details["trash_until"] = db.Now() + int64(cfg.TrashDays)*86400
 	}
 	if why.Blocked {
@@ -153,9 +155,13 @@ func storyOfTrash(t *trashRow) fileStory {
 		st.episodes = []int64{t.EpisodeID.Int64}
 	}
 	var meta struct {
-		Release string `json:"release_title"`
+		Release  string  `json:"release_title"`
+		Episodes []int64 `json:"episode_ids"`
 	}
 	_ = json.Unmarshal([]byte(t.FileJSON), &meta)
 	st.release = meta.Release
+	if len(meta.Episodes) > 1 {
+		st.episodes = meta.Episodes
+	}
 	return st
 }

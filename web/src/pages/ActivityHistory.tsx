@@ -18,13 +18,14 @@ const isText = (v: unknown): v is string => typeof v === 'string' && v !== ''
 /** The small print under a release: what for, how big, where from, by whom and why. */
 function notes(h: HistoryRow): string {
   const d = h.details ?? {}
-  const until = typeof d.trash_until === 'number' ? `in the trash until ${fmtDate(d.trash_until)}` : ''
+  const why = isText(d.reason) ? `${d.reason}${isText(d.by) ? ` by ${d.by}` : ''}` : ''
+  // Once it has been put back or has gone for good, a later entry says so.
+  const where = typeof d.trash_until !== 'number' ? '' : h.in_trash ? `in the trash until ${fmtDate(d.trash_until)}` : 'moved to the trash'
   return [
     h.episode_label,
     h.size_bytes ? fmtBytes(h.size_bytes) : '',
     isText(d.indexer) ? d.indexer : '',
-    isText(d.reason) ? `${d.reason}${isText(d.by) ? ` by ${d.by}` : ''}` : '',
-    until,
+    [why, where].filter(Boolean).join(', '),
   ]
     .filter(Boolean)
     .join(' · ')

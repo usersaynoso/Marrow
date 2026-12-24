@@ -103,3 +103,115 @@ func TestAFileWithTwoEpisodesIsOneHistoryEntry(t *testing.T) {
 		}
 	}
 }
+
+// The same file in the trash is still one file: put back, it belongs to both
+// episodes again, and each step of its way is one entry naming both.
+func TestAFileWithTwoEpisodesIsOneFileInTheTrash(t *testing.T) {
+	for _, checked := range []bool{false, true} {
+		e := newEnv(t)
+		e.keepFileHistory()
+		id, eps := e.series("Show", 2020, map[int][]string{1: {"One", "Two", "Three"}})
+		one, two := eps[[2]int{1, 1}], eps[[2]int{1, 2}]
+		const name = "Show.S01E01E02.1080p.WEB-DL-A"
+		q := e.enqueue(id, name, e.download("s", map[string]int{name + ".mkv": 1000}), "torrent", fmt.Sprintf("[%d,%d]", one, two))
+		_ = e.svc.Import(e.ctx, q, false)
+		// Something else in the folder shows the disk is there.
+		if err := os.WriteFile(filepath.Join(e.root, "other.txt"), []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		var want []string
+		step := func(event, reason string) {
+			t.Helper()
+			want = append(want, event+"|"+name+"|2|"+reason)
+			if got := e.fileHistory(id); strings.Join(got, "\n") != strings.Join(want, "\n") {
+				t.Fatalf("checked %v, history:\n%s\nwant:\n%s", checked, strings.Join(got, "\n"), strings.Join(want, "\n"))
+			}
+		}
+		held := func() string {
+			var s string
+			_ = e.db.QueryRowContext(e.ctx, `SELECT COALESCE(group_concat(episode_id), '') FROM (SELECT episode_id FROM media_files WHERE media_item_id = ? ORDER BY episode_id)`, id).Scan(&s)
+			return s
+		}
+		both := fmt.Sprintf("%d,%d", one, two)
+		// remove deletes the file through its first row. The check, which runs
+		// every 15 minutes, may or may not drop the second before what follows.
+		remove := func() int64 {
+			t.Helper()
+			var fid int64
+			_ = e.db.QueryRowContext(e.ctx, `SELECT MIN(id) FROM media_files WHERE media_item_id = ?`, id).Scan(&fid)
+			if err := e.files.Trash(e.ctx, fid, "deleted"); err != nil {
+				t.Fatal(err)
+			}
+			if checked {
+				if _, err := e.files.Verify(e.ctx); err != nil {
+					t.Fatal(err)
+				}
+			}
+			trash, _ := e.files.TrashList(e.ctx)
+			if len(trash) != 1 {
+				t.Fatalf("one file is %d entries in the trash", len(trash))
+			}
+			step("deleted", "deleted")
+			return trash[0].ID
+		}
+		restore := func(trashID int64) {
+			t.Helper()
+			if _, err := e.files.Restore(e.ctx, trashID); err != nil {
+				t.Fatal(err)
+			}
+			step("restored", "put back from the trash")
+			if held() != both {
+				t.Fatalf("checked %v: after the restore the file is held by %s, want %s", checked, held(), both)
+			}
+		}
+
+		restore(remove())
+		if err := e.files.Purge(e.ctx, remove()); err != nil {
+			t.Fatal(err)
+		}
+		step("purged", "deleted from the trash")
+
+		// Again, with its time in the trash running out.
+		if _, err := e.files.Verify(e.ctx); err != nil {
+			t.Fatal(err)
+		}
+		q = e.enqueue(id, name, e.download("s2", map[string]int{name + ".mkv": 1000}), "torrent", fmt.Sprintf("[%d,%d]", one, two))
+		_ = e.svc.Import(e.ctx, q, false)
+		trashID := remove()
+		e.exec(`UPDATE trash SET expires_at = 1 WHERE id = ?`, trashID)
+		if err := e.files.PurgeExpired(e.ctx); err != nil {
+			t.Fatal(err)
+		}
+		step("purged", "its time in the trash was up")
+	}
+}
+
+// An episode that has another copy by now keeps it: the restored file goes
+// back to the rest, and the history names only those.
+func TestRestoringATwoEpisodeFileLeavesANewerCopyAlone(t *testing.T) {
+	e := newEnv(t)
+	e.keepFileHistory()
+	id, eps := e.series("Show", 2020, map[int][]string{1: {"One", "Two"}})
+	one, two := eps[[2]int{1, 1}], eps[[2]int{1, 2}]
+	const name = "Show.S01E01E02.1080p.WEB-DL-A"
+	_ = e.svc.Import(e.ctx, e.enqueue(id, name, e.download("s", map[string]int{name + ".mkv": 1000}), "torrent", fmt.Sprintf("[%d,%d]", one, two)), false)
+	if err := e.files.DeleteItemFiles(e.ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	const newer = "Show.S01E02.1080p.WEB-DL-B"
+	_ = e.svc.Import(e.ctx, e.enqueue(id, newer, e.download("n", map[string]int{newer + ".mkv": 1000}), "torrent", fmt.Sprintf("[%d]", two)), false)
+	trash, _ := e.files.TrashList(e.ctx)
+	if len(trash) != 1 {
+		t.Fatalf("trash: %+v", trash)
+	}
+	if _, err := e.files.Restore(e.ctx, trash[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	rows, _ := e.db.Rows(e.ctx, `SELECT episode_id, release_title FROM media_files WHERE media_item_id = ? ORDER BY episode_id`, id)
+	if len(rows) != 2 || rows[0]["release_title"] != name || rows[1]["release_title"] != newer {
+		t.Errorf("files: %+v", rows)
+	}
+	if got := e.fileHistory(id); got[len(got)-1] != "restored|"+name+"|1|put back from the trash" {
+		t.Errorf("history: %v", got)
+	}
+}

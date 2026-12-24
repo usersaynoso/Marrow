@@ -42,6 +42,7 @@ func TestFilesLeavingTheLibraryShowInHistory(t *testing.T) {
 		Details  map[string]any `json:"details"`
 		CanBlock bool           `json:"can_block"`
 		Gone     bool           `json:"gone"`
+		InTrash  bool           `json:"in_trash"`
 	}
 	history := func(item int64) (rows []row) {
 		t.Helper()
@@ -98,7 +99,7 @@ func TestFilesLeavingTheLibraryShowInHistory(t *testing.T) {
 	// The editor deletes one, and the admin the other with its release blocked.
 	call(ed, "DELETE", fmt.Sprintf("files/%d", a), 204)
 	h := expect("deleted", "Copy.A", "deleted", "user-editor")
-	if h.Details["trash_until"] == nil || h.Details["blocked"] != nil || !h.CanBlock || !gone("Copy.A") || gone("Copy.B") {
+	if !h.InTrash || h.Details["trash_until"] == nil || h.Details["blocked"] != nil || !h.CanBlock || !gone("Copy.A") || gone("Copy.B") {
 		t.Errorf("plain delete: %+v", h)
 	}
 	first := inTrash()
@@ -108,8 +109,15 @@ func TestFilesLeavingTheLibraryShowInHistory(t *testing.T) {
 	}
 	call(e, "DELETE", inTrash(), 204)
 	expect("purged", "Copy.B", "deleted from the trash", "admin")
+	// Its deletion no longer says the file can be put back; Copy A's does.
+	if rows := history(item); rows[1].Title != "Copy.B" || rows[1].InTrash || rows[2].Title != "Copy.A" || !rows[2].InTrash {
+		t.Errorf("after the purge: %+v", rows[:3])
+	}
 	call(ed, "POST", first+"/restore", 200)
 	expect("restored", "Copy.A", "put back from the trash", "user-editor")
+	if rows := history(item); rows[3].Title != "Copy.A" || rows[3].Event != "deleted" || rows[3].InTrash {
+		t.Errorf("after the restore: %+v", rows[3])
+	}
 	if gone("Copy.A") {
 		t.Error("a restored file is still called gone")
 	}

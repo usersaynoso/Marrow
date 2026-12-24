@@ -334,7 +334,7 @@ func (s *Service) Remove(ctx context.Context, fileID int64, why Removal) error {
 	}
 	cfg := s.Config(ctx)
 	story, told := s.storyOf(ctx, fileID)
-	kept := false
+	var trashID int64
 
 	// Subtitles Marrow wrote beside the file go with it.
 	subs, _ := s.DB.Rows(ctx, `SELECT storage_key FROM subtitle_tracks WHERE media_file_id = ? AND storage_key != ''`, fileID)
@@ -364,26 +364,31 @@ func (s *Service) Remove(ctx context.Context, fileID int64, why Removal) error {
 			return fmt.Errorf("could not move %s to the trash: %w", path.Base(l.Key), err)
 		default:
 			row, _, _ := s.DB.Row(ctx, `SELECT `+strings.Join(fileColumns, ", ")+` FROM media_files WHERE id = ?`, fileID)
+			if row != nil && len(story.episodes) > 1 {
+				// One file, several episodes: a restore gives it back to all.
+				row["episode_ids"] = story.episodes
+			}
 			meta, _ := json.Marshal(row)
 			now := db.Now()
 			var ep any
 			if l.EpisodeID > 0 {
 				ep = l.EpisodeID
 			}
-			if _, err := s.DB.ExecContext(ctx, `INSERT INTO trash (storage_backend_id, trash_key, original_key, media_item_id, episode_id, title, size_bytes, reason, file_json, trashed_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-				l.BackendID, trashKey, l.Key, l.ItemID, ep, l.Title, l.Size, why.Reason, string(meta), now, now+int64(cfg.TrashDays)*86400); err != nil {
+			res, err := s.DB.ExecContext(ctx, `INSERT INTO trash (storage_backend_id, trash_key, original_key, media_item_id, episode_id, title, size_bytes, reason, file_json, trashed_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				l.BackendID, trashKey, l.Key, l.ItemID, ep, l.Title, l.Size, why.Reason, string(meta), now, now+int64(cfg.TrashDays)*86400)
+			if err != nil {
 				// Put it back rather than lose track of it.
 				_ = l.Backend.Move(ctx, trashKey, l.Key)
 				return err
 			}
-			kept = true
+			trashID, _ = res.LastInsertId()
 		}
 	}
 	if _, err := s.DB.ExecContext(ctx, `DELETE FROM media_files WHERE id = ?`, fileID); err != nil {
 		return err
 	}
 	if told {
-		s.recordRemoval(ctx, story, why, kept, cfg)
+		s.recordRemoval(ctx, story, why, trashID, cfg)
 	}
 	s.tidy(ctx, l.Backend, path.Dir(l.Key), l.RootPath)
 	s.changed(ctx, l.ItemID)
@@ -468,7 +473,7 @@ func (s *Service) Verify(ctx context.Context) (int, error) {
 			return gone, err
 		}
 		if told {
-			s.recordRemoval(ctx, story, Removal{Reason: "missing", Why: "gone from disk, but not deleted in Marrow"}, false, cfg)
+			s.recordRemoval(ctx, story, Removal{Reason: "missing", Why: "gone from disk, but not deleted in Marrow"}, 0, cfg)
 		}
 		gone++
 		touched[f.item] = true
@@ -640,10 +645,31 @@ func (s *Service) Restore(ctx context.Context, trashID int64) (int64, error) {
 	}
 	fileID, _ := res.LastInsertId()
 	_, _ = s.DB.ExecContext(ctx, `DELETE FROM trash WHERE id = ?`, trashID)
-	s.record(ctx, eventRestored, storyOfTrash(t), map[string]any{"reason": "put back from the trash"})
+	story := storyOfTrash(t)
+	story.episodes = s.restoreEpisodes(ctx, fileID, story.episodes)
+	s.record(ctx, eventRestored, story, map[string]any{"reason": "put back from the trash"})
 	s.changed(ctx, t.ItemID.Int64)
 	return fileID, nil
 }
+
+// restoreEpisodes gives a restored file back to the other episodes it holds,
+// leaving out any that has gone or has another copy by now. It returns the
+// episodes the file now stands for.
+func (s *Service) restoreEpisodes(ctx context.Context, fileID int64, episodes []int64) []int64 {
+	carried := strings.Join(fileColumns, ", ")
+	for _, ep := range episodes {
+		if _, err := s.DB.ExecContext(ctx, `INSERT INTO media_files (media_item_id, episode_id, storage_backend_id, storage_key, size_bytes, created_at, `+carried+`)
+			SELECT f.media_item_id, e.id, f.storage_backend_id, f.storage_key, f.size_bytes, f.created_at, `+prefixed("f.", fileColumns)+`
+			FROM media_files f JOIN episodes e ON e.id = ? AND e.media_item_id = f.media_item_id
+			WHERE f.id = ? AND NOT EXISTS (SELECT 1 FROM media_files o WHERE o.episode_id = e.id AND o.trashed_at IS NULL)`, ep, fileID); err != nil {
+			s.Log.Warn("a restored file was not given back to one of its episodes", "episode", ep, "err", err)
+		}
+	}
+	st, _ := s.storyOf(ctx, fileID)
+	return st.episodes
+}
+
+func prefixed(p string, cols []string) string { return p + strings.Join(cols, ", "+p) }
 
 // Purge deletes one trashed file for good.
 func (s *Service) Purge(ctx context.Context, trashID int64) error {
