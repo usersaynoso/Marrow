@@ -19,7 +19,8 @@ Decisions taken for version 0.1, and things that are not done yet.
 - **Changing a title's library folder does not move its existing files.** New downloads go to the new folder.
 - **Restoring a backup is a command-line job,** not a button.
 - **The compatibility addresses** for Radarr, Sonarr and Overseerr cover a common subset of those APIs.
-- **Watching a download before it has finished** works with qBittorrent and NZBGet only. Downloads from Transmission, Deluge, rTorrent, SABnzbd and a watch folder can be watched once they have finished. It is an API for players ([watching.md](watching.md)); Marrow's own web player has no button for it yet.
+- **Watching a download before it has finished** works with qBittorrent and NZBGet only. Downloads from Transmission, Deluge, rTorrent, SABnzbd and a watch folder can be watched once they have finished. Marrow's own web player does it with the Watch now button, and other players can through an API ([watching.md](watching.md)).
+- **The web player and unfinished downloads.** You can skip only as far as the download has got, and there are no subtitles until the file is in the library. Repackaging for the browser needs ffmpeg, and keeps a second copy of what has arrived in the cache folder while you watch.
 - **With NZBGet,** it needs DirectUnpack (for releases in RAR volumes) or DirectWrite (for the rest). The end of a file is served early only from RAR5 volumes that store the video uncompressed. A release written in place needs a filesystem that records which parts of a file are unwritten, with blocks of 128 KiB or smaller; where Marrow cannot be sure, it waits for the download to finish.
 - **Marrow must be able to read the download client's folder for unfinished downloads** to do any of this. If it cannot, the status and Settings, Health say so.
 - **Not on Windows.** There a download can only be watched once it has finished, because an open file cannot be moved and the import has to win.

@@ -17,7 +17,7 @@ import { Button, ErrorNote, Field, Note, Panel, Select, Spinner } from '@/ui/kit
 import { PageTitle } from '@/ui/title'
 
 type Track = { index: number; codec: string; mime: string; language: string; title: string; channels: number; default: boolean }
-type Playback = {
+export type Playback = {
   file_id: number
   media_item_id: number
   title: string
@@ -39,18 +39,18 @@ type Playback = {
   encrypted: boolean
 }
 type Info = { playback: Playback; subtitles: SubtitleTrack[] | null; episode: { season_number: number; episode_number: number; title: string } | null }
-type Mode = 'direct' | 'remux' | 'handoff'
+export type Mode = 'direct' | 'remux' | 'handoff'
 
 const probe = typeof document === 'undefined' ? null : document.createElement('video')
 const plays = (type: string) => !!probe && probe.canPlayType(type) !== ''
 const mseTakes = (type: string) => typeof MediaSource !== 'undefined' && MediaSource.isTypeSupported(type)
-const nativeHLS = () => plays('application/vnd.apple.mpegurl')
+export const nativeHLS = () => plays('application/vnd.apple.mpegurl')
 
 const channelNames: Record<number, string> = { 1: 'mono', 2: 'stereo', 6: '5.1', 8: '7.1' }
-const trackLabel = (t: Track) => [languageName(t.language || 'und'), t.codec.toUpperCase(), channelNames[t.channels] ?? (t.channels ? `${t.channels} ch` : ''), t.title].filter(Boolean).join(' · ')
+export const trackLabel = (t: Track) => [languageName(t.language || 'und'), t.codec.toUpperCase(), channelNames[t.channels] ?? (t.channels ? `${t.channels} ch` : ''), t.title].filter(Boolean).join(' · ')
 
 /** Decides how a file can be played in this browser, and why not when it cannot. */
-function plan(p: Playback, audio: number): { mode: Mode; why?: string } {
+export function plan(p: Playback, audio: number): { mode: Mode; why?: string } {
   const track = p.audio.find((t) => t.index === audio)
   const first = p.audio.find((t) => t.default) ?? p.audio[0]
   if (!p.probed) {

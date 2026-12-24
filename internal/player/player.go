@@ -136,6 +136,12 @@ func (s *Service) Info(ctx context.Context, fileID int64) (*Playback, error) {
 	case err != nil:
 		return nil, err
 	}
+	p.describe(info, ext)
+	return p, nil
+}
+
+// describe fills in what a probe found.
+func (p *Playback) describe(info *mediainfo.Info, ext string) {
 	p.Probed = true
 	p.Container, p.Duration = info.Container, info.Duration
 	p.DirectType = directType(info.Container, ext)
@@ -144,7 +150,6 @@ func (s *Service) Info(ctx context.Context, fileID int64) (*Playback, error) {
 	for _, a := range info.Audio {
 		p.Audio = append(p.Audio, Track{Index: a.Index, Codec: a.Codec, MIME: a.MIME(), Language: a.Language, Title: a.Title, Channels: a.Channels, Default: a.Default})
 	}
-	return p, nil
 }
 
 // Stream serves the file itself, honouring range requests. It is direct
@@ -192,6 +197,10 @@ type session struct {
 	stderr  bytes.Buffer
 	last    time.Time
 	started time.Time
+	// live is set when the file is still being downloaded (live.go).
+	live *Feed
+	// played is true once there was something to play.
+	played bool
 }
 
 func (se *session) finished() bool {
@@ -203,10 +212,32 @@ func (se *session) finished() bool {
 	}
 }
 
+// playable reports whether there is a playlist with at least one segment.
+func (se *session) playable() bool { return se.segments() > 0 }
+
+func (se *session) segments() int {
+	b, _ := os.ReadFile(filepath.Join(se.dir, "index.m3u8"))
+	return bytes.Count(b, []byte(".m4s"))
+}
+
 // ErrNoFFmpeg means ffmpeg is not installed where Marrow looks.
 var ErrNoFFmpeg = errors.New("ffmpeg is not available, so this file cannot be repackaged for the browser - install ffmpeg or set MARROW_FFMPEG")
 
 const maxSessions = 4
+
+// pickAudio returns the stream index of the audio track asked for, or with
+// audio below zero the first one a browser can play. It is -1 for none.
+func pickAudio(info *mediainfo.Info, audio int) (int, error) {
+	for _, a := range info.Audio {
+		if (audio < 0 || a.Index == audio) && a.MIME() != "" {
+			return a.Index, nil
+		}
+	}
+	if audio >= 0 {
+		return -1, errors.New("that audio track cannot be played in a browser")
+	}
+	return -1, nil
+}
 
 // HLSStart begins (or rejoins) a remux of a file and returns its session id.
 // audio is the stream index of the audio track to include, or -1 for the
@@ -223,15 +254,9 @@ func (s *Service) HLSStart(ctx context.Context, fileID int64, audio int) (string
 	if info.Video.MIME() == "" {
 		return "", fmt.Errorf("no browser can decode %s video", info.Video.Codec)
 	}
-	audioIdx := -1
-	for _, a := range info.Audio {
-		if (audio < 0 || a.Index == audio) && a.MIME() != "" {
-			audioIdx = a.Index
-			break
-		}
-	}
-	if audio >= 0 && audioIdx < 0 {
-		return "", errors.New("that audio track cannot be played in a browser")
+	audioIdx, err := pickAudio(info, audio)
+	if err != nil {
+		return "", err
 	}
 	key := fmt.Sprintf("%d:%d:%d", fileID, l.Size, audioIdx)
 
@@ -265,40 +290,13 @@ func (s *Service) HLSStart(ctx context.Context, fileID int64, audio int) (string
 	}
 
 	start := func(throttle bool) *session {
-		args := []string{"-nostdin", "-v", "error"}
+		var input []string
 		if throttle {
 			// Read remote files only a little faster than they play, so a
 			// few minutes' viewing does not download the whole film.
-			args = append(args, "-readrate", "4")
+			input = []string{"-readrate", "4"}
 		}
-		args = append(args, "-i", src, "-map", fmt.Sprintf("0:%d", info.Video.Index))
-		if audioIdx >= 0 {
-			args = append(args, "-map", fmt.Sprintf("0:%d", audioIdx))
-		}
-		args = append(args, "-c", "copy", "-sn", "-dn", "-map_metadata", "-1", "-map_chapters", "-1")
-		if info.Video.Codec == "hevc" {
-			args = append(args, "-tag:v", "hvc1") // the tag Safari insists on
-		}
-		args = append(args, "-f", "hls", "-hls_time", "6", "-hls_list_size", "0", "-hls_playlist_type", "event",
-			"-hls_segment_type", "fmp4", "-hls_fmp4_init_filename", "init.mp4", "-hls_flags", "independent_segments",
-			"-hls_segment_filename", filepath.Join(dir, "seg%05d.m4s"), filepath.Join(dir, "index.m3u8"))
-		cctx, cancel := context.WithCancel(context.Background())
-		se := &session{id: id, key: key, dir: dir, cancel: cancel, release: release, done: make(chan struct{}), last: time.Now(), started: time.Now()}
-		se.cmd = exec.CommandContext(cctx, s.FFmpeg, args...)
-		se.cmd.Stderr = &se.stderr
-		if err := se.cmd.Start(); err != nil {
-			se.err = err
-			close(se.done)
-			return se
-		}
-		go func() {
-			err := se.cmd.Wait()
-			if err != nil && cctx.Err() == nil {
-				se.err = fmt.Errorf("ffmpeg could not repackage the file: %s", firstLine(se.stderr.String(), err.Error()))
-			}
-			close(se.done)
-		}()
-		return se
+		return s.launch(&session{id: id, key: key, dir: dir, release: release}, info, audioIdx, src, input)
 	}
 
 	se := start(l.Meta.Remote)
@@ -324,6 +322,42 @@ func (s *Service) HLSStart(ctx context.Context, fileID int64, audio int) (string
 	return id, nil
 }
 
+// launch starts ffmpeg repackaging src into se.dir. input holds options for
+// how the source is read.
+func (s *Service) launch(se *session, info *mediainfo.Info, audioIdx int, src string, input []string) *session {
+	args := append([]string{"-nostdin", "-v", "error"}, input...)
+	args = append(args, "-i", src, "-map", fmt.Sprintf("0:%d", info.Video.Index))
+	if audioIdx >= 0 {
+		args = append(args, "-map", fmt.Sprintf("0:%d", audioIdx))
+	}
+	args = append(args, "-c", "copy", "-sn", "-dn", "-map_metadata", "-1", "-map_chapters", "-1")
+	if info.Video.Codec == "hevc" {
+		args = append(args, "-tag:v", "hvc1") // the tag Safari insists on
+	}
+	args = append(args, "-f", "hls", "-hls_time", "6", "-hls_list_size", "0", "-hls_playlist_type", "event",
+		"-hls_segment_type", "fmp4", "-hls_fmp4_init_filename", "init.mp4", "-hls_flags", "independent_segments",
+		"-hls_segment_filename", filepath.Join(se.dir, "seg%05d.m4s"), filepath.Join(se.dir, "index.m3u8"))
+	cctx, cancel := context.WithCancel(context.Background())
+	se.cancel, se.done = cancel, make(chan struct{})
+	se.last, se.started = time.Now(), time.Now()
+	se.cmd = exec.CommandContext(cctx, s.FFmpeg, args...)
+	se.cmd.Env = mediainfo.Env()
+	se.cmd.Stderr = &se.stderr
+	if err := se.cmd.Start(); err != nil {
+		se.err = err
+		close(se.done)
+		return se
+	}
+	go func() {
+		err := se.cmd.Wait()
+		if err != nil && cctx.Err() == nil {
+			se.err = fmt.Errorf("ffmpeg could not repackage the file: %s", firstLine(se.stderr.String(), err.Error()))
+		}
+		close(se.done)
+	}()
+	return se
+}
+
 func firstLine(s, fallback string) string {
 	s = strings.TrimSpace(s)
 	if i := strings.IndexByte(s, '\n'); i >= 0 {
@@ -341,17 +375,13 @@ func (s *Service) await(ctx context.Context, se *session) error {
 	defer deadline.Stop()
 	tick := time.NewTicker(100 * time.Millisecond)
 	defer tick.Stop()
-	ready := func() bool {
-		b, err := os.ReadFile(filepath.Join(se.dir, "index.m3u8"))
-		return err == nil && bytes.Contains(b, []byte(".m4s"))
-	}
 	for {
-		if ready() {
+		if se.playable() {
 			return nil
 		}
 		select {
 		case <-se.done:
-			if ready() {
+			if se.playable() {
 				return nil
 			}
 			if se.err != nil {
@@ -375,6 +405,13 @@ func (s *Service) HLSServe(w http.ResponseWriter, r *http.Request, id, name stri
 	se, ok := s.sessions[id]
 	if ok {
 		se.last = time.Now()
+		if se.live != nil && strings.HasSuffix(name, ".m3u8") && se.failure() != nil {
+			// The download was cut off part way: what ffmpeg wrote would
+			// pass for the end of the film.
+			delete(s.sessions, id)
+			s.stop(se)
+			ok = false
+		}
 	}
 	s.mu.Unlock()
 	if !ok || !reHLSName.MatchString(name) {

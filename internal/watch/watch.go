@@ -794,7 +794,7 @@ func (t *Target) prepare(ctx context.Context) error {
 		return errGone()
 	}
 	st := t.snapshot()
-	if st.complete || row.finished() || row.ClientID == 0 {
+	if st.complete || row.finished() || row.ClientID == 0 || row.ClientItemID == "" {
 		return nil
 	}
 	cl, err := t.svc.Client(ctx, row.ClientID)

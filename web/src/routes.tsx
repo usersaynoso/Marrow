@@ -3,6 +3,7 @@ import { lazy, Suspense, type ReactNode } from 'react'
 
 import './features/search'
 import './features/files'
+import './features/watch'
 
 import type { Role } from './lib/api'
 import { Activity } from './pages/Activity'
@@ -18,6 +19,7 @@ import { SettingsPage } from './pages/settings/SettingsPage'
 
 // The player brings hls.js with it, so it is loaded only when needed.
 const Player = lazy(() => import('./pages/Player').then((m) => ({ default: m.Player })))
+const Watch = lazy(() => import('./pages/Watch').then((m) => ({ default: m.Watch })))
 
 export type RouteDef = { path: string; element: ReactNode }
 
@@ -44,6 +46,12 @@ export const routes: RouteDef[] = [
   { path: '/play/:id', element: (
       <Suspense fallback={null}>
         <Player />
+      </Suspense>
+    ),
+  },
+  { path: '/watch/:id', element: (
+      <Suspense fallback={null}>
+        <Watch />
       </Suspense>
     ),
   },

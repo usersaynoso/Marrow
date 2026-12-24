@@ -175,7 +175,7 @@ func (s *Service) sourceFor(l *Located) (string, func(), error) {
 // ServeRaw streams a file to ffmpeg running on this machine. The token is
 // the only credential, and only loopback callers are answered.
 func (s *Service) ServeRaw(w http.ResponseWriter, r *http.Request) {
-	if !sameMachine(r) || r.Header.Get("X-Forwarded-For") != "" {
+	if !SameMachine(r) || r.Header.Get("X-Forwarded-For") != "" {
 		http.NotFound(w, r)
 		return
 	}
@@ -201,10 +201,10 @@ func (s *Service) ServeRaw(w http.ResponseWriter, r *http.Request) {
 	http.ServeContent(w, r, "", time.Time{}, f)
 }
 
-// sameMachine reports whether a request came from this host: over loopback,
+// SameMachine reports whether a request came from this host: over loopback,
 // or from the very address it arrived on (when Marrow is bound to one
 // interface rather than all of them).
-func sameMachine(r *http.Request) bool {
+func SameMachine(r *http.Request) bool {
 	host, _, _ := net.SplitHostPort(r.RemoteAddr)
 	remote, err := netip.ParseAddr(host)
 	if err != nil {

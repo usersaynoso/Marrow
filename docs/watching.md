@@ -2,7 +2,26 @@
 
 A player can read a film or episode from Marrow while qBittorrent or NZBGet is still downloading it. Marrow already knows the download client, the job and where its files are, so the player only needs the queue item's id and a Marrow API key.
 
-This page is the reference for anyone writing such a player. Marrow's own web player does not use it yet.
+Marrow's own web player does this with a **Watch now** button. The first part of this page is about that, and which downloads can be watched. The rest is the reference for anyone writing another player.
+
+## In Marrow
+
+**Watch now** is on each download under Activity, Queue, and on a title's page while something is downloading for it: beside the title, and beside each episode. It needs the editor or admin role, like the queue itself.
+
+It opens a page that asks the download client for the start of the video first, shows how much has arrived, and plays as soon as it can. If the download holds several episodes, you choose one and Marrow asks for that one first. A paused download is resumed.
+
+- **If you catch up with the download, the video waits** and then carries on by itself. If it is arriving more slowly than it plays, the page says so, and about how long to leave it to watch without pauses.
+- **You can skip as far as the download has got.** The page shows how far that is.
+- **When it finishes and is imported, it keeps playing.** A button opens the copy in your library. An imported download opened afresh goes straight to the library player.
+- **If the download is cancelled,** playback stops and says why.
+
+Nothing is re-encoded. Almost everything is repackaged for the browser by ffmpeg as it arrives, which works for an MKV and needs only the start of the file. This keeps a second copy of what has arrived in Marrow's cache folder until a few minutes after you stop watching (45 minutes once all of it is repackaged). An MP4 with its index at the end is played as it is, because its index has been fetched already.
+
+Some things it cannot do:
+
+- **It plays only what your browser can decode.** Many browsers cannot play HEVC, Dolby Digital or DTS. The page says which part is the trouble. Once the download is in your library, the player there offers your media servers instead.
+- **It needs ffmpeg,** which the Docker image includes. Without it only an MP4 or WebM can be tried, and it may not start until the whole file has arrived.
+- **Subtitles** are not shown until the file is in the library.
 
 ## What works
 

@@ -61,13 +61,13 @@ func (a *App) watchRow(ctx context.Context, id int64) (*watch.Row, error) {
 	return row, nil
 }
 
-// watchLibrary opens the file a queue row was imported as. The library
-// may be on remote or encrypted storage, so it is read through Files.
-func (a *App) watchLibrary(ctx context.Context, row *watch.Row, season, episode int) (*watch.LibraryFile, error) {
+// WatchLibraryFile finds the library file a queue row was imported as, or
+// returns 0. Below zero, season and episode mean "whatever the row is for".
+func (a *App) WatchLibraryFile(ctx context.Context, rowID int64, season, episode int) (fileID int64, key string, err error) {
 	var item sql.NullInt64
-	var episodes string
-	if err := a.DB.QueryRowContext(ctx, `SELECT media_item_id, episode_ids FROM queue_items WHERE id = ?`, row.ID).Scan(&item, &episodes); err != nil || !item.Valid {
-		return nil, nil
+	var episodes, status string
+	if err := a.DB.QueryRowContext(ctx, `SELECT media_item_id, episode_ids, status FROM queue_items WHERE id = ?`, rowID).Scan(&item, &episodes, &status); err != nil || !item.Valid || status != "imported" {
+		return 0, "", nil
 	}
 	var ids []int64
 	_ = json.Unmarshal([]byte(episodes), &ids)
@@ -82,13 +82,18 @@ func (a *App) watchLibrary(ctx context.Context, row *watch.Row, season, episode 
 			args = append(args, id)
 		}
 	}
-	var fileID int64
-	var key string
-	err := a.DB.QueryRowContext(ctx, `SELECT f.id, f.storage_key FROM media_files f WHERE f.media_item_id = ? AND f.trashed_at IS NULL AND `+where+` ORDER BY f.size_bytes DESC LIMIT 1`, args...).Scan(&fileID, &key)
+	err = a.DB.QueryRowContext(ctx, `SELECT f.id, f.storage_key FROM media_files f WHERE f.media_item_id = ? AND f.trashed_at IS NULL AND `+where+` ORDER BY f.size_bytes DESC LIMIT 1`, args...).Scan(&fileID, &key)
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil, nil
+		return 0, "", nil
 	}
-	if err != nil {
+	return fileID, key, err
+}
+
+// watchLibrary opens the file a queue row was imported as. The library
+// may be on remote or encrypted storage, so it is read through Files.
+func (a *App) watchLibrary(ctx context.Context, row *watch.Row, season, episode int) (*watch.LibraryFile, error) {
+	fileID, key, err := a.WatchLibraryFile(ctx, row.ID, season, episode)
+	if err != nil || fileID == 0 {
 		return nil, err
 	}
 	_, size, r, done, err := a.Files.Open(ctx, fileID)

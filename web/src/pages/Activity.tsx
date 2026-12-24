@@ -3,6 +3,7 @@ import { ArrowDownToLine, ArrowUpToLine, Ban, Download, Eraser, History as Histo
 import { useCallback, useState } from 'react'
 import { Link } from 'react-router'
 
+import { WatchButton } from '@/features/watch'
 import { api, errorMessage } from '@/lib/api'
 import { fmtAgo, fmtBytes, fmtDuration } from '@/lib/format'
 import { useTopic } from '@/lib/live'
@@ -174,6 +175,7 @@ function Queue() {
                     )}
                   </td>
                   <td className="whitespace-nowrap text-right">
+                    <WatchButton row={row} />
                     {(row.status === 'quarantined' || row.status === 'completed') && (
                       <>
                         <IconButton label="Try the import again" disabled={retry.isPending} onClick={() => retry.mutate({ id: row.id, force: false })}>
