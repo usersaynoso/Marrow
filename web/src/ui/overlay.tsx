@@ -11,6 +11,12 @@ import { Card, IconButton, cx } from './kit'
 const FOCUSABLE = 'a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])'
 
 function useOverlay(open: boolean, onClose: () => void, ref: React.RefObject<HTMLDivElement | null>) {
+  // Read when Escape is pressed. As a dependency, a fresh function on every
+  // render would close and reopen the trap, moving the focus as someone types.
+  const close = useRef(onClose)
+  useEffect(() => {
+    close.current = onClose
+  })
   useEffect(() => {
     if (!open) return
     const previous = document.activeElement as HTMLElement | null
@@ -20,7 +26,7 @@ function useOverlay(open: boolean, onClose: () => void, ref: React.RefObject<HTM
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.stopPropagation()
-        onClose()
+        close.current()
         return
       }
       if (e.key !== 'Tab' || !el) return
@@ -44,7 +50,7 @@ function useOverlay(open: boolean, onClose: () => void, ref: React.RefObject<HTM
       document.body.style.overflow = overflow
       previous?.focus?.()
     }
-  }, [open, onClose, ref])
+  }, [open, ref])
 }
 
 type OverlayProps = {

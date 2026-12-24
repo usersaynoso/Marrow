@@ -79,6 +79,8 @@ export type MediaFile = {
   release_group: string
   release_title: string
   duration_seconds: number
+  /** When it came into the library. */
+  created_at?: number
   /** Marrow downloaded it, so its release can be blocked. */
   grabbed: boolean
 }
