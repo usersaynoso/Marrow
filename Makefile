@@ -1,5 +1,10 @@
 VERSION ?= $(shell git describe --tags --always 2>/dev/null || echo 0.1.0-dev)
-LDFLAGS := -s -w -X github.com/usersaynoso/marrow/internal/config.Version=$(VERSION)
+# The client ID of Marrow's own Trakt app, from the environment. Empty is fine:
+# an admin can then use their own (docs/trakt.md). The shell fills it in, so
+# make never prints it.
+TRAKT_CLIENT_ID ?=
+export TRAKT_CLIENT_ID
+LDFLAGS := -s -w -X github.com/usersaynoso/marrow/internal/config.Version=$(VERSION) -X github.com/usersaynoso/marrow/internal/config.TraktClientID=$$TRAKT_CLIENT_ID
 PLATFORMS ?= linux/amd64 linux/arm64 linux/arm darwin/amd64 darwin/arm64 windows/amd64
 IMAGE ?= ghcr.io/usersaynoso/marrow
 ARCH ?= amd64
@@ -76,7 +81,7 @@ package:
 
 # A multi-architecture image. Add PUSH=1 to push it.
 docker:
-	docker buildx build -f deploy/Dockerfile --platform linux/amd64,linux/arm64 --build-arg VERSION=$(VERSION) -t $(IMAGE):$(VERSION) $(if $(PUSH),--push,) .
+	docker buildx build -f deploy/Dockerfile --platform linux/amd64,linux/arm64 --build-arg VERSION=$(VERSION) --build-arg TRAKT_CLIENT_ID -t $(IMAGE):$(VERSION) $(if $(PUSH),--push,) .
 
 clean:
 	rm -rf bin dist web/dist/assets web/test-results web/playwright-report

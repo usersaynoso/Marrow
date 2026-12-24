@@ -13,6 +13,7 @@ func (s *Server) featureRoutes() {
 	s.updateRoutes()
 	s.watchRoutes()
 	s.watchedRoutes()
+	s.traktRoutes()
 	s.tidyRoutes()
 	s.activityRoutes()
 	s.taskRoutes()

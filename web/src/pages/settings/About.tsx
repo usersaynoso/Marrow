@@ -245,6 +245,7 @@ export function About() {
         <Panel className="space-y-2 p-5 text-[13px] text-muted">
           <p>Written with {agents.join(', ')}.</p>
           <p>Interface glass by Liquid Glass UI (MIT, Bilal Abdullah Gürşen). Film and series data from TMDB and TheTVDB, using your own API keys. Marrow is not endorsed or certified by either.</p>
+          <p>Marrow uses Trakt but is not endorsed or certified by Trakt.</p>
         </Panel>
       </Section>
     </>

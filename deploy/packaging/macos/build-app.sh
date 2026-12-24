@@ -24,7 +24,7 @@ V=$(echo "${TAG#v}" | sed -n 's/^\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\).*/\1/
 [ -n "$V" ] || V=0.1.0
 cd "$(dirname "$0")/../../.."
 PKG=github.com/usersaynoso/marrow/internal/config
-LDFLAGS="-s -w -X $PKG.Version=$TAG -X $PKG.Mode=desktop"
+LDFLAGS="-s -w -X $PKG.Version=$TAG -X $PKG.Mode=desktop -X $PKG.TraktClientID=${TRAKT_CLIENT_ID:-}"
 WORK=$(mktemp -d)
 
 build() { # build <go arch> <name on the release>

@@ -202,6 +202,7 @@ The installed Windows and Mac programs keep everything in your own user folder, 
 **Watching and sharing**
 
 - **A built-in player** for anything your browser can play, with a direct link to your media server for the rest. It picks up where you left off, goes on to the next episode, and remembers what each person has watched.
+- **Trakt.** Each person can connect their own account, and what they have watched stays in step both ways. See [Trakt](docs/trakt.md).
 - **Requests.** Family and friends ask for titles; quotas and approval keep it sensible.
 - **Users.** Passwords, two-factor codes, OpenID Connect and four roles, from viewer to admin.
 - **Remote access** through a Cloudflare Tunnel, so nothing needs opening on your router.
@@ -219,6 +220,7 @@ The [wiki](https://github.com/usersaynoso/Marrow/wiki) is the full guide, from i
 - [Configuration](docs/configuration.md): environment variables, the data folder, the command line.
 - [Security](docs/security.md): how sign-in, secrets, remote access and outbound requests are handled.
 - [Moving from Radarr and Sonarr](docs/migrating.md): importers, folder scans and the compatibility addresses.
+- [Trakt](docs/trakt.md): keeping what you have watched in step.
 - [Backups and restoring](docs/backups.md).
 - [Known limits](docs/limits.md): what this version does not do.
 - [Development](docs/development.md): building, testing and the eight CI gates.

@@ -13,6 +13,7 @@ import { Badge, Button, ErrorNote, Field, IconButton, Input, Note, Panel, Sectio
 import { Modal } from '@/ui/overlay'
 import { notify } from '@/ui/toast'
 
+import { TraktAccount } from './Trakt'
 import { fmtDate } from './util'
 
 type ApiKey = { id: number; name: string; prefix: string; scope: string; created_at: number; last_used_at: number | null; key?: string }
@@ -393,6 +394,7 @@ export function Account() {
       <Password />
       <TwoFactor />
       <SingleSignOn />
+      <TraktAccount />
       <ApiKeys />
     </>
   )

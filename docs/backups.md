@@ -9,6 +9,8 @@ It holds the encryption key only if you ask it to (Settings, Backups, **Include 
 - With the key inside, a backup restores anywhere, and anyone who gets the file can read the saved passwords and API keys in it. Store it accordingly.
 - Without it, keep a separate copy of `master.key`. A backup restored without the right key keeps the library but loses every saved password and API key, which then need typing in again.
 
+Connections to Trakt are in a backup like any other secret. A connection renews itself about once a week, and each renewal replaces the one before, so after restoring an older backup people may have to connect again under Settings, Account.
+
 ## When backups are made
 
 - On a schedule: every 24 hours by default, keeping the newest seven. Both are set under Settings, Backups.

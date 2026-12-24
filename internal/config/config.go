@@ -12,6 +12,11 @@ import (
 // Version is stamped at build time with -ldflags "-X .../config.Version=...".
 var Version = "0.1.0-dev"
 
+// TraktClientID is the client ID of Marrow's own Trakt app, stamped like
+// Version in release builds and empty in others. It is not kept in the
+// repository. An admin can use a Trakt app of their own instead.
+var TraktClientID = ""
+
 // Mode is "desktop" in the builds that are installed as a program (the
 // Windows installer and the Mac app), stamped like Version. There, running
 // marrow with no arguments starts the desktop app, and the data folder

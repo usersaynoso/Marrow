@@ -23,6 +23,8 @@ FROM --platform=$BUILDPLATFORM golang:${GO_VERSION}-alpine AS build
 ARG TARGETOS
 ARG TARGETARCH
 ARG VERSION=dev
+# The client ID of Marrow's own Trakt app. Empty is fine (docs/trakt.md).
+ARG TRAKT_CLIENT_ID=
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN --mount=type=cache,target=/go/pkg/mod go mod download
@@ -32,9 +34,9 @@ COPY web/embed.go web/
 COPY --from=web /src/web/dist web/dist
 RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
     CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
-    go build -trimpath -ldflags "-s -w -X github.com/usersaynoso/marrow/internal/config.Version=${VERSION}" -o /out/marrow ./cmd/marrow && \
+    go build -trimpath -ldflags "-s -w -X github.com/usersaynoso/marrow/internal/config.Version=${VERSION} -X github.com/usersaynoso/marrow/internal/config.TraktClientID=${TRAKT_CLIENT_ID}" -o /out/marrow ./cmd/marrow && \
     CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
-    go build -trimpath -ldflags "-s -w -X github.com/usersaynoso/marrow/internal/config.Version=${VERSION}" -o /out/marrowctl ./cmd/marrowctl
+    go build -trimpath -ldflags "-s -w -X github.com/usersaynoso/marrow/internal/config.Version=${VERSION} -X github.com/usersaynoso/marrow/internal/config.TraktClientID=${TRAKT_CLIENT_ID}" -o /out/marrowctl ./cmd/marrowctl
 
 # ---- cloudflared, from Cloudflare's own image for the target architecture
 FROM cloudflare/cloudflared:${CLOUDFLARED_VERSION} AS cloudflared

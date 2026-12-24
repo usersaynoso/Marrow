@@ -21,6 +21,7 @@ import (
 	"github.com/usersaynoso/marrow/internal/sched"
 	"github.com/usersaynoso/marrow/internal/scoring"
 	"github.com/usersaynoso/marrow/internal/storage"
+	"github.com/usersaynoso/marrow/internal/trakt"
 	"github.com/usersaynoso/marrow/internal/tunnel"
 	"github.com/usersaynoso/marrow/internal/update"
 	"github.com/usersaynoso/marrow/internal/watch"
@@ -46,6 +47,7 @@ type Features struct {
 	Sync     *mediasync.Service
 	Player   *player.Service
 	Watched  *watched.Service
+	Trakt    *trakt.Service
 	Notify   *notify.Service
 	Backups  *backup.Service
 	Tunnel   *tunnel.Service
