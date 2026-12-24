@@ -110,6 +110,15 @@ func TestTraktIsPerPerson(t *testing.T) {
 	}
 	want(bob, "POST", "/me/trakt/sync", nil, 404)
 	want(bob, "DELETE", "/me/trakt", nil, 404)
+	for _, path := range []string{"/me/trakt/preview", "/me/trakt/review"} {
+		want(bob, "POST", path, map[string]any{"side": "here", "go": true}, 404)
+	}
+	want(bob, "PUT", "/me/trakt/direction", map[string]any{"direction": "both"}, 404)
+	want(ann, "PUT", "/me/trakt/direction", map[string]any{"direction": "sideways"}, 400)
+	want(ann, "PUT", "/me/trakt/direction", map[string]any{"direction": "from"}, 204)
+	want(ann, "POST", "/me/trakt/review", map[string]any{"side": "here"}, 400)
+	want(ann, "POST", "/me/trakt/review", map[string]any{"side": "here", "go": true}, 410)
+	want(ann, "POST", "/me/trakt/preview", nil, 202)
 	want(ann, "POST", "/me/trakt/sync", nil, 202)
 	want(ann, "DELETE", "/me/trakt", nil, 204)
 	if get(ann).Link != nil {

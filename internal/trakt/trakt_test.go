@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -39,7 +40,10 @@ type fake struct {
 	bodies   []string
 	// answers to give in place of the real thing, by path
 	instead map[string]func(w http.ResponseWriter, r *http.Request) bool
+	perPage int  // small, so that there are several pages
 	noCount bool // leave the page counts out
+	// seasons left out of the watched list, though their history is there
+	hidden map[[2]int64]bool
 }
 
 func (f *fake) count(what string) (n int) {
@@ -89,6 +93,17 @@ func (f *fake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	iso := func(at int64) string { return time.Unix(at, 0).UTC().Format("2006-01-02T15:04:05.000Z") }
+	if id, is := strings.CutPrefix(r.URL.Path, "/sync/history/shows/"); is {
+		n, _ := strconv.ParseInt(id, 10, 64)
+		var all []any
+		for at, plays := range f.shows[n] {
+			for i, p := range plays {
+				all = append(all, map[string]any{"id": at[0]*1000000 + at[1]*1000 + i + 1, "watched_at": iso(p), "action": "watch", "type": "episode", "episode": map[string]any{"season": at[0], "number": at[1]}})
+			}
+		}
+		f.page(w, r, all)
+		return
+	}
 	switch r.Method + " " + r.URL.Path {
 	case "POST /oauth/device/code":
 		_ = json.NewEncoder(w).Encode(map[string]any{"device_code": "device-code-secret", "user_code": "ABCD1234", "verification_url": "https://auth.trakt.tv/activate", "expires_in": 600, "interval": 5})
@@ -128,12 +143,17 @@ func (f *fake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		var all []any
 		for id, eps := range f.shows {
 			seasons := map[int][]any{}
-			for at, plays := range eps {
+			order := slices.SortedFunc(maps.Keys(eps), func(a, b [2]int) int { return slices.Compare(a[:], b[:]) })
+			for _, at := range order { // the same on every page
+				plays := eps[at]
+				if f.hidden[[2]int64{id, int64(at[0])}] {
+					continue
+				}
 				seasons[at[0]] = append(seasons[at[0]], map[string]any{"number": at[1], "last_watched_at": iso(slices.Max(plays))})
 			}
 			list := []any{}
-			for n, e := range seasons {
-				list = append(list, map[string]any{"number": n, "episodes": e})
+			for _, n := range slices.Sorted(maps.Keys(seasons)) {
+				list = append(list, map[string]any{"number": n, "episodes": seasons[n]})
 			}
 			all = append(all, map[string]any{"reset_at": nil, "show": map[string]any{"ids": map[string]any{"trakt": id, "tvdb": id}}, "seasons": list})
 		}
@@ -150,7 +170,7 @@ func (f *fake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 func (f *fake) page(w http.ResponseWriter, r *http.Request, all []any) {
 	page, _ := strconv.Atoi(r.URL.Query().Get("page"))
 	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
-	limit = min(limit, 2) // small pages, so that there are some
+	limit = min(limit, f.perPage)
 	if !f.noCount {
 		w.Header().Set("X-Pagination-Page-Count", strconv.Itoa((len(all)+limit-1)/limit))
 		w.Header().Set("X-Pagination-Item-Count", strconv.Itoa(len(all)))
@@ -245,7 +265,7 @@ func newEnv(t *testing.T) *env {
 	}
 	t.Cleanup(func() { d.Close() })
 	box := secrets.NewWithKey(make([]byte, 32))
-	f := &fake{T: t, approved: 200, films: map[int64][]int64{}, shows: map[int64]map[[2]int][]int64{}, instead: map[string]func(http.ResponseWriter, *http.Request) bool{}}
+	f := &fake{T: t, approved: 200, perPage: 2, films: map[int64][]int64{}, shows: map[int64]map[[2]int][]int64{}, instead: map[string]func(http.ResponseWriter, *http.Request) bool{}, hidden: map[[2]int64]bool{}}
 	srv := httptest.NewServer(f)
 	t.Cleanup(srv.Close)
 	hub := events.NewHub()
@@ -300,6 +320,14 @@ func (e *env) connect(user int64) {
 	if err := e.svc.Finish(e.ctx, user, "session", a.ID); err != nil {
 		e.Fatal(err)
 	}
+	e.choose(user, BothWays)
+}
+
+func (e *env) choose(user int64, direction string) {
+	e.Helper()
+	if err := e.svc.Choose(e.ctx, user, direction); err != nil {
+		e.Fatal(err)
+	}
 }
 
 func (e *env) sync() {
@@ -314,8 +342,8 @@ func (e *env) sync() {
 func (e *env) later(n int64) {
 	e.Helper()
 	e.exec(`UPDATE watched SET watched_at = watched_at - ?1, updated_at = updated_at - ?1`, n)
-	e.exec(`UPDATE trakt_links SET linked_at = linked_at - ?1, last_read_at = MAX(last_read_at - ?1, 0), pushed_through = MAX(pushed_through - ?1, 0)`, n)
-	e.exec(`UPDATE trakt_marks SET seen_at = seen_at - ?1, sent_watched_at = sent_watched_at - ?1, sent_updated_at = sent_updated_at - ?1`, n)
+	e.exec(`UPDATE trakt_links SET linked_at = linked_at - ?1, last_read_at = MAX(last_read_at - ?1, 0)`, n)
+	e.exec(`UPDATE trakt_marks SET seen_at = seen_at - ?1, sent_watched_at = sent_watched_at - ?1, sent_updated_at = sent_updated_at - ?1, held_updated_at = held_updated_at - ?1`, n)
 	e.trakt.mu.Lock()
 	defer e.trakt.mu.Unlock()
 	for _, p := range e.trakt.films {
@@ -824,11 +852,14 @@ func TestDoubtfulAnswersUnmarkNothing(t *testing.T) {
 	}
 	e.want(ep1, true, 0)
 	delete(e.trakt.instead, "/sync/watched/movies")
-	// No specials anywhere in the answer: not taken to mean they are gone.
-	e.trakt.with(func() { e.trakt.shows[202] = map[[2]int][]int64{{1, 2}: {now - 1100}} })
+	// Specials left out of the list, but in the history of the series.
+	e.trakt.with(func() {
+		e.trakt.shows[202] = map[[2]int][]int64{{1, 2}: {now - 1100}, {0, 1}: {now - 1100}}
+		e.trakt.hidden[[2]int64{202, 0}] = true
+	})
 	e.sync()
 	e.want(ep1, false, 0)
-	e.want(extra, true, 0)
+	e.want(extra, true, 1)
 	// A series without its episodes says nothing about them.
 	e.later(1000)
 	e.trakt.instead["/sync/watched/shows"] = func(w http.ResponseWriter, _ *http.Request) bool {

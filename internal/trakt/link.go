@@ -336,7 +336,9 @@ type link struct {
 	activity     Activity
 	library      string
 	lastRead     int64
-	through      int64
+	started      bool
+	direction    string
+	holding      bool
 	retryAt      int64
 	reconnect    bool
 	unreadTokens bool
@@ -345,8 +347,8 @@ type link struct {
 func (s *Service) link(ctx context.Context, userID int64) (*link, error) {
 	l := &link{userID: userID}
 	var enc string
-	err := s.DB.QueryRowContext(ctx, `SELECT client_id, tokens_enc, linked_at, movies_stamp, episodes_stamp, library_stamp, last_read_at, pushed_through, retry_at, needs_reconnect FROM trakt_links WHERE user_id = ?`, userID).
-		Scan(&l.clientID, &enc, &l.linkedAt, &l.activity.Movies, &l.activity.Episodes, &l.library, &l.lastRead, &l.through, &l.retryAt, &l.reconnect)
+	err := s.DB.QueryRowContext(ctx, `SELECT client_id, tokens_enc, linked_at, movies_stamp, episodes_stamp, library_stamp, last_read_at, started, direction, holding, retry_at, needs_reconnect FROM trakt_links WHERE user_id = ?`, userID).
+		Scan(&l.clientID, &enc, &l.linkedAt, &l.activity.Movies, &l.activity.Episodes, &l.library, &l.lastRead, &l.started, &l.direction, &l.holding, &l.retryAt, &l.reconnect)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotLinked
 	}
@@ -370,13 +372,19 @@ type Status struct {
 	RetryAt        int64  `json:"retry_at"`
 	Error          string `json:"error"`
 	Syncing        bool   `json:"syncing"`
+	// Started is false until the person has chosen a direction.
+	Started   bool     `json:"started"`
+	Direction string   `json:"direction"`
+	Preview   *Preview `json:"preview"`
+	Reviews   []Review `json:"reviews"`
 }
 
 // Status returns a person's link, nil when they have none.
 func (s *Service) Status(ctx context.Context, userID int64) (*Status, error) {
 	st := &Status{}
-	err := s.DB.QueryRowContext(ctx, `SELECT username, linked_at, MAX(last_pull_at, last_push_at), pulled, pushed, needs_reconnect, retry_at, last_error FROM trakt_links WHERE user_id = ?`, userID).
-		Scan(&st.Name, &st.LinkedAt, &st.LastSyncAt, &st.Pulled, &st.Pushed, &st.NeedsReconnect, &st.RetryAt, &st.Error)
+	var send, take sql.NullInt64
+	err := s.DB.QueryRowContext(ctx, `SELECT username, linked_at, MAX(last_pull_at, last_push_at), pulled, pushed, needs_reconnect, retry_at, last_error, started, direction, preview_send, preview_take FROM trakt_links WHERE user_id = ?`, userID).
+		Scan(&st.Name, &st.LinkedAt, &st.LastSyncAt, &st.Pulled, &st.Pushed, &st.NeedsReconnect, &st.RetryAt, &st.Error, &st.Started, &st.Direction, &send, &take)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -385,6 +393,12 @@ func (s *Service) Status(ctx context.Context, userID int64) (*Status, error) {
 	}
 	if st.RetryAt <= db.Now() {
 		st.RetryAt = 0
+	}
+	if send.Valid && take.Valid {
+		st.Preview = &Preview{send.Int64, take.Int64}
+	}
+	if st.Reviews, err = s.reviews(ctx, userID); err != nil {
+		return nil, err
 	}
 	st.Syncing = s.busy(userID)
 	return st, nil
@@ -395,6 +409,8 @@ type session struct {
 	s   *Service
 	l   *link
 	app App
+	// checks counts the histories read, against maxChecks.
+	checks int
 }
 
 func (s *Service) open(ctx context.Context, l *link) (*session, error) {

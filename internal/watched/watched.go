@@ -164,19 +164,44 @@ func (s *Service) each(ctx context.Context, userID int64, refs []Ref, fn func(tx
 
 // MarkWatched records that a person has watched some films or episodes, at
 // the given time (unix seconds; 0 means now). What is already marked keeps
-// its date. Any place kept in them is forgotten. All or none are recorded.
+// its date, and marking something again just after unmarking it puts the old
+// date back. Any place kept in them is forgotten. All or none are recorded.
 func (s *Service) MarkWatched(ctx context.Context, userID int64, refs []Ref, at int64, source string) (changed int, err error) {
-	if at <= 0 {
+	now := at <= 0
+	if now {
 		at = db.Now()
 	}
 	return s.each(ctx, userID, refs, func(tx *sql.Tx, i int) (bool, error) {
 		if _, err := dropPosition(ctx, tx, userID, refs[i]); err != nil {
 			return false, err
 		}
-		if m, _, err := markOf(ctx, tx, userID, refs[i]); err != nil || m.Watched {
+		m, found, err := markOf(ctx, tx, userID, refs[i])
+		if err != nil || m.Watched {
 			return false, err
 		}
-		return true, put(ctx, tx, userID, Mark{Ref: refs[i], Watched: true, WatchedAt: at, Source: source})
+		if !now || !found || m.Source != source || db.Now()-m.UpdatedAt > undoWithin {
+			m.WatchedAt = at
+		}
+		m.Watched, m.Source = true, source
+		return true, put(ctx, tx, userID, m)
+	})
+}
+
+// undoWithin is how many seconds after unmarking something marking it again
+// is a change of mind rather than a new viewing.
+const undoWithin = 5 * 60
+
+// Reassert makes marks that are already there Marrow's own, changed just now,
+// with their dates as they were. It is for someone who wants to keep marks
+// that another service no longer has.
+func (s *Service) Reassert(ctx context.Context, userID int64, refs []Ref) (changed int, err error) {
+	return s.each(ctx, userID, refs, func(tx *sql.Tx, i int) (bool, error) {
+		m, _, err := markOf(ctx, tx, userID, refs[i])
+		if err != nil || !m.Watched {
+			return false, err
+		}
+		m.Source = SourceMarrow
+		return true, put(ctx, tx, userID, m)
 	})
 }
 

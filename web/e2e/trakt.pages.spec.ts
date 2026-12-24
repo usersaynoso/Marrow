@@ -3,7 +3,7 @@ import { expect, test, type Page } from '@playwright/test'
 
 import { watch } from './shared'
 
-const link = { name: 'ann_on_trakt', linked_at: 1, last_sync_at: Math.floor(Date.now() / 1000) - 600, pulled: 1, pushed: 1204, needs_reconnect: false, retry_at: 0, error: '', syncing: false }
+const link = { name: 'ann_on_trakt', linked_at: 1, last_sync_at: Math.floor(Date.now() / 1000) - 600, pulled: 1, pushed: 1204, needs_reconnect: false, retry_at: 0, error: '', syncing: false, started: true, direction: 'both', preview: null as null | { send: number; take: number }, reviews: [] as { side: string; count: number; titles: string[] }[] }
 type Link = typeof link
 
 async function trakt(page: Page, first: { ready?: boolean; off?: boolean; link?: Link | null }) {
@@ -24,6 +24,23 @@ async function trakt(page: Page, first: { ready?: boolean; off?: boolean; link?:
   await page.route('**/api/v1/me/trakt/sync', (r) => {
     calls.push('sync')
     return r.fulfill({ status: 202 })
+  })
+  await page.route('**/api/v1/me/trakt/preview', (r) => {
+    calls.push('preview')
+    if (state.link) state.link = { ...state.link, preview: { send: 1204, take: 37 } }
+    return r.fulfill({ status: 202 })
+  })
+  await page.route('**/api/v1/me/trakt/direction', (r) => {
+    const { direction } = r.request().postDataJSON()
+    calls.push(`direction ${direction}`)
+    if (state.link) state.link = { ...state.link, started: true, direction }
+    return r.fulfill({ status: 204 })
+  })
+  await page.route('**/api/v1/me/trakt/review', (r) => {
+    const { side, go } = r.request().postDataJSON()
+    calls.push(`${side} ${go}`)
+    if (state.link) state.link = { ...state.link, reviews: state.link.reviews.filter((v) => v.side !== side) }
+    return r.fulfill({ status: 204 })
   })
   return { state, calls }
 }
@@ -64,6 +81,53 @@ test('someone connects to Trakt with a code, syncs and disconnects', async ({ pa
   expect(problems).toEqual([])
 })
 
+test('the first sync says what it would do and waits to be told which way', async ({ page }) => {
+  const problems = watch(page)
+  const { state, calls } = await trakt(page, { link: { ...link, started: false, last_sync_at: 0 } })
+  await page.goto('/settings/account')
+  const box = section(page)
+  await expect(box.getByText('Looking at your Trakt history. Nothing is changed or sent.')).toBeVisible()
+  await expect(box.getByRole('button', { name: 'Sync now' })).toHaveCount(0)
+  await expect(box.getByRole('button', { name: 'Start syncing' })).toHaveCount(0)
+  state.link = { ...state.link!, preview: { send: 1204, take: 37 } }
+  await expect(box.getByRole('radio', { name: /^Both ways/ })).toBeChecked()
+  await expect(box.getByText('Sends 1,204 marks to Trakt and brings 37 marks here. Later changes go both ways.')).toBeVisible()
+  await expect(box.getByText('It takes nothing off, here or on Trakt.')).toBeVisible()
+  await box.getByRole('radio', { name: /^From Trakt only/ }).check()
+  expect(calls).toEqual([])
+  await box.getByRole('button', { name: 'Start syncing' }).click()
+  await expect(box.getByText('From Trakt only.')).toBeVisible()
+
+  await box.getByRole('button', { name: 'Change direction' }).click()
+  const dialog = page.getByRole('dialog')
+  await expect(dialog.getByRole('button', { name: 'Change', exact: true })).toBeDisabled()
+  await dialog.getByRole('radio', { name: /^To Trakt only/ }).check()
+  await dialog.getByRole('button', { name: 'Change', exact: true }).click()
+  await expect(dialog).toHaveCount(0)
+  await expect(box.getByText('To Trakt only.')).toBeVisible()
+  expect(calls).toEqual(['direction from', 'preview', 'direction to'])
+  expect(problems).toEqual([])
+})
+
+test('many changes at once are asked about first', async ({ page }) => {
+  const reviews = [
+    { side: 'here', count: 143, titles: ['Alien', 'Brazil', 'Casablanca', 'Dune', 'Eraserhead'] },
+    { side: 'there', count: 60, titles: ['The Wire'] },
+  ]
+  const { calls } = await trakt(page, { link: { ...link, reviews } })
+  await page.goto('/settings/account')
+  const gone = section(page).getByRole('group', { name: 'Gone from Trakt' })
+  await expect(gone.getByText('Trakt no longer lists 143 things you had watched. Unmark them in Marrow?')).toBeVisible()
+  await expect(gone.getByText(/Eraserhead and others\./)).toBeVisible()
+  await gone.getByRole('button', { name: 'Keep them' }).click()
+  await expect(gone).toHaveCount(0)
+  const mine = section(page).getByRole('group', { name: 'Unmarked in Marrow' })
+  await expect(mine.getByText('You unmarked 60 things in Marrow. Remove them from Trakt?')).toBeVisible()
+  await mine.getByRole('button', { name: 'Remove from Trakt' }).click()
+  await expect(mine).toHaveCount(0)
+  expect(calls).toEqual(['here false', 'there true'])
+})
+
 test('a refused code says why and offers another', async ({ page }) => {
   const { calls } = await trakt(page, {})
   await page.route('**/api/v1/me/trakt/link/check', (r) => r.fulfill({ status: 410, json: { error: 'Trakt turned this down' } }))
@@ -99,6 +163,7 @@ test('an admin adds an app of their own when there is none', async ({ page }) =>
   await expect(section(page).getByText('Trakt needs an app set up')).toBeVisible()
   await section(page).getByRole('link', { name: 'Set it up' }).click()
   await expect(page.getByText('has no Trakt app of its own')).toBeVisible()
+  await expect(page.getByText('Built-in Trakt app No')).toBeVisible()
   await expect(page.getByRole('link', { name: 'trakt.tv/oauth/applications/new' })).toBeVisible()
   await expect(page.getByLabel('Redirect URI')).toHaveValue('urn:ietf:wg:oauth:2.0:oob')
   await page.getByLabel('Client ID').fill('my-own-app')

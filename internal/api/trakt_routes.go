@@ -18,7 +18,7 @@ func traktErr(err error) error {
 		return errf(http.StatusPreconditionFailed, "%v", err)
 	case errors.Is(err, trakt.ErrNotLinked):
 		return errNotFound
-	case errors.Is(err, trakt.ErrNoAttempt), errors.Is(err, trakt.ErrExpired), errors.Is(err, trakt.ErrDenied):
+	case errors.Is(err, trakt.ErrNoAttempt), errors.Is(err, trakt.ErrExpired), errors.Is(err, trakt.ErrDenied), errors.Is(err, trakt.ErrNoReview):
 		return errf(http.StatusGone, "%v", err)
 	case errors.As(err, &wait), errors.Is(err, trakt.ErrUnavailable), errors.Is(err, trakt.ErrApp), errors.Is(err, trakt.ErrSignedOut):
 		return errf(http.StatusBadGateway, "%v", err)
@@ -64,7 +64,7 @@ func (s *Server) traktRoutes() {
 			return traktErr(err)
 		}
 		s.audit(r, "trakt.link", p.Username, nil)
-		s.Trakt.Start(p.UserID)
+		s.Trakt.Start(p.UserID, true) // which only looks, until a direction is chosen
 		return ok(w, map[string]any{"linked": true})
 	})
 	s.handle("POST /api/v1/me/trakt/sync", auth.RoleViewer, func(w http.ResponseWriter, r *http.Request) error {
@@ -77,9 +77,55 @@ func (s *Server) traktRoutes() {
 		if _, ready := s.Trakt.App(r.Context()); !ready {
 			return traktErr(trakt.ErrNotOffered)
 		}
-		s.Trakt.Start(uid)
+		s.Trakt.Start(uid, false)
 		w.WriteHeader(http.StatusAccepted)
 		return nil
+	})
+	// What a first sync would do, worked out in the background.
+	s.handle("POST /api/v1/me/trakt/preview", auth.RoleViewer, func(w http.ResponseWriter, r *http.Request) error {
+		if err := s.Trakt.Look(r.Context(), principalOf(r).UserID); err != nil {
+			return traktErr(err)
+		}
+		w.WriteHeader(http.StatusAccepted)
+		return nil
+	})
+	s.handle("PUT /api/v1/me/trakt/direction", auth.RoleViewer, func(w http.ResponseWriter, r *http.Request) error {
+		var in struct {
+			Direction string `json:"direction"`
+		}
+		if err := decode(r, &in); err != nil {
+			return err
+		}
+		if in.Direction != trakt.BothWays && in.Direction != trakt.FromTrakt && in.Direction != trakt.ToTrakt {
+			return badRequest("the direction is both, from or to")
+		}
+		p := principalOf(r)
+		if err := s.Trakt.Choose(r.Context(), p.UserID, in.Direction); err != nil {
+			return traktErr(err)
+		}
+		s.audit(r, "trakt.direction", p.Username, map[string]any{"direction": in.Direction})
+		s.Trakt.Start(p.UserID, true)
+		return noContent(w)
+	})
+	// The answer to a change to many marks that was held back.
+	s.handle("POST /api/v1/me/trakt/review", auth.RoleViewer, func(w http.ResponseWriter, r *http.Request) error {
+		var in struct {
+			Side string `json:"side"`
+			Go   *bool  `json:"go"`
+		}
+		if err := decode(r, &in); err != nil {
+			return err
+		}
+		if in.Go == nil || (in.Side != "here" && in.Side != "there") {
+			return badRequest("say which change, and whether to go ahead")
+		}
+		p := principalOf(r)
+		if err := s.Trakt.Decide(r.Context(), p.UserID, in.Side, *in.Go); err != nil {
+			return traktErr(err)
+		}
+		s.audit(r, "trakt.review", p.Username, map[string]any{"side": in.Side, "go": *in.Go})
+		s.Trakt.Start(p.UserID, true)
+		return noContent(w)
 	})
 	s.handle("DELETE /api/v1/me/trakt", auth.RoleViewer, func(w http.ResponseWriter, r *http.Request) error {
 		p := principalOf(r)

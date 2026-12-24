@@ -68,7 +68,9 @@ var (
 	// ErrSignedOut: Trakt no longer honours the tokens.
 	ErrSignedOut = errors.New("Trakt no longer accepts this connection")
 	// ErrApp: the Trakt app itself was refused.
-	ErrApp = errors.New("Trakt refused the app Marrow connects with. An admin can check it under Settings, Trakt")
+	ErrApp        = errors.New("Trakt refused the app Marrow connects with. An admin can check it under Settings, Trakt")
+	errUnreadable = errors.New("Trakt sent something Marrow could not read")
+	errUnexpected = errors.New("Trakt answered with something Marrow did not expect")
 	// ErrUnavailable: Trakt could not be reached, or was in trouble.
 	ErrUnavailable = errors.New("Trakt could not be reached")
 )
@@ -166,7 +168,7 @@ func (a answer) failure() error {
 	case a.status >= 500:
 		return ErrUnavailable
 	}
-	return fmt.Errorf("Trakt answered with something Marrow did not expect (%d)", a.status)
+	return fmt.Errorf("%w (%d)", errUnexpected, a.status)
 }
 
 // retryAfter reads how long to wait. Trakt may leave it out.
@@ -213,7 +215,7 @@ func (c *Client) call(ctx context.Context, method, path string, app App, token s
 		}
 		if out != nil {
 			if err := json.Unmarshal(a.body, out); err != nil {
-				return nil, errors.New("Trakt sent something Marrow could not read")
+				return nil, errUnreadable
 			}
 		}
 		return a.header, nil
@@ -411,6 +413,7 @@ type Film struct {
 // Show is a series someone has watched some of.
 type Show struct {
 	IDs      IDs
+	Trakt    int64 // Trakt's own number for it
 	Episodes []Watched
 	// Partial is set when Trakt did not say, or may not have said, everything
 	// that has been watched.
@@ -468,7 +471,7 @@ func (c *Client) pages(ctx context.Context, app App, token, path string, limit i
 		}
 		ids, err := add(raw)
 		if err != nil {
-			return false, errors.New("Trakt sent something Marrow could not read")
+			return false, errUnreadable
 		}
 		fresh := false
 		for _, id := range ids {
@@ -480,11 +483,12 @@ func (c *Client) pages(ctx context.Context, app App, token, path string, limit i
 		switch {
 		case noLast == nil && page >= last, len(ids) == 0:
 			// An entry that moved between pages while they were read leaves the
-			// count short. Without a count, only an empty page proves the end.
+			// count short. Without a count, only an empty page after others proves
+			// the end: nothing at all may be a fault.
 			if noTotal == nil {
 				return len(seen) >= total, nil
 			}
-			return len(ids) == 0, nil
+			return len(ids) == 0 && page > 1, nil
 		case !fresh:
 			// Past its last page Trakt has been known to repeat itself.
 			return false, nil
@@ -541,7 +545,7 @@ func (c *Client) Shows(ctx context.Context, app App, token string) (out []Show, 
 		ids := make([]int64, len(list))
 		for i, s := range list {
 			ids[i] = s.Show.IDs.Trakt
-			show := Show{IDs: s.Show.IDs.plain()}
+			show := Show{IDs: s.Show.IDs.plain(), Trakt: s.Show.IDs.Trakt}
 			for _, season := range s.Seasons {
 				for _, e := range season.Episodes {
 					show.Episodes = append(show.Episodes, Watched{season.Number, e.Number, when(e.At)})
@@ -550,6 +554,35 @@ func (c *Client) Shows(ctx context.Context, app App, token string) (out []Show, 
 			// Someone watching a series afresh may be shown only this time round.
 			show.Partial = len(show.Episodes) == 0 || s.ResetAt != nil
 			out = append(out, show)
+		}
+		return ids, nil
+	})
+	return out, whole, err
+}
+
+// History lists every viewing Trakt has of one series, whether or not any of
+// it is hidden in the person's lists. Unlike the watched list it leaves
+// nothing out, so an episode missing from the whole of it is not there.
+func (c *Client) History(ctx context.Context, app App, token string, show int64) (out []Watched, whole bool, err error) {
+	whole, err = c.pages(ctx, app, token, fmt.Sprintf("/sync/history/shows/%d?", show), 250, func(raw []byte) ([]int64, error) {
+		var list []struct {
+			ID      int64  `json:"id"`
+			At      string `json:"watched_at"`
+			Episode *struct {
+				Season *int `json:"season"`
+				Number *int `json:"number"`
+			} `json:"episode"`
+		}
+		if err := json.Unmarshal(raw, &list); err != nil {
+			return nil, err
+		}
+		ids := make([]int64, len(list))
+		for i, v := range list {
+			if v.Episode == nil || v.Episode.Season == nil || v.Episode.Number == nil {
+				return nil, errors.New("a viewing of no known episode")
+			}
+			ids[i] = v.ID
+			out = append(out, Watched{*v.Episode.Season, *v.Episode.Number, when(v.At)})
 		}
 		return ids, nil
 	})
