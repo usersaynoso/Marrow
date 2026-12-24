@@ -53,6 +53,8 @@ type Props = {
   shown: number
   /** `q` is what is in the box right now. */
   view: View
+  /** The view the titles were last worked out for, which may be a key or two behind. The counts go with it. */
+  counted: View
   onText: (text: string) => void
   onTextDone: () => void
   onFilter: (change: Partial<Filters>) => void
@@ -62,14 +64,14 @@ type Props = {
   onLayout: (l: Layout) => void
 }
 
-export function LibraryFilters({ type, noun, rows, shown, view, onText, onTextDone, onFilter, onSort, onClear, layout, onLayout }: Props) {
+export function LibraryFilters({ type, noun, rows, shown, view, counted, onText, onTextDone, onFilter, onSort, onClear, layout, onLayout }: Props) {
   const [open, setOpen] = useState(false)
   const close = useCallback(() => setOpen(false), [])
   const box = useRef<HTMLDivElement>(null)
-  const { pickers, missing } = usePickers(type, rows, view)
+  const { pickers, missing } = usePickers(type, rows, counted)
   const held = useMemo(() => new Set(rows.map(shownStatus)), [rows])
-  const byStatus = useMemo(() => tally(filterRows(rows, view, 'status'), shownStatus), [rows, view])
-  const byMonitored = useMemo(() => tally(filterRows(rows, view, 'monitored'), monitoredKey), [rows, view])
+  const byStatus = useMemo(() => tally(filterRows(rows, counted, 'status'), shownStatus), [rows, counted])
+  const byMonitored = useMemo(() => tally(filterRows(rows, counted, 'monitored'), monitoredKey), [rows, counted])
   const anyStatus = [...byStatus.values()].reduce((n, c) => n + c, 0)
 
   // "/" goes to the filter box, unless something is being typed or a dialog is open.

@@ -14,6 +14,37 @@ import { notify } from '@/ui/toast'
 
 type Result = { updated?: number; deleted?: number; searching?: boolean; failures?: string[] }
 
+/** The most titles the server takes in one go. */
+const BATCH = 2000
+
+class Stopped extends Error {
+  constructor(
+    done: number,
+    of: number,
+    public why: string,
+  ) {
+    super(`Stopped after ${done} of ${of}`)
+  }
+}
+
+/** One batch after another, with the results added up. The first one refused stops the rest. */
+async function inBatches(ids: number[], change: Record<string, unknown>): Promise<Result> {
+  const sum: Result = {}
+  for (let at = 0; at < ids.length; at += BATCH) {
+    try {
+      const d = await api.post<Result>('/library/bulk', { ids: ids.slice(at, at + BATCH), ...change })
+      if (d.updated !== undefined) sum.updated = (sum.updated ?? 0) + d.updated
+      if (d.deleted !== undefined) sum.deleted = (sum.deleted ?? 0) + d.deleted
+      sum.searching ||= d.searching
+      sum.failures = [...(sum.failures ?? []), ...(d.failures ?? [])]
+    } catch (e) {
+      if (at === 0) throw e
+      throw new Stopped(change.delete ? (sum.deleted ?? 0) : at, ids.length, errorMessage(e))
+    }
+  }
+  return sum
+}
+
 /** `ids` are the ticked titles on show, the only ones acted on. `hidden` counts the ticks a filter is hiding. */
 export function LibraryActions({ type, ids, hidden, onClear }: { type: MediaType; ids: number[]; hidden: number; onClear: () => void }) {
   const qc = useQueryClient()
@@ -24,23 +55,28 @@ export function LibraryActions({ type, ids, hidden, onClear }: { type: MediaType
   const [exclude, setExclude] = useState(false)
   // Steady, so the dialog does not take the focus back each time a box in it is ticked.
   const close = useCallback(() => setConfirm(false), [])
-  const n = ids.length
-  const noun = type === 'tv' ? 'series' : n === 1 ? 'film' : 'films'
+  const nounFor = (k: number) => (type === 'tv' ? 'series' : k === 1 ? 'film' : 'films')
   const run = useMutation({
-    mutationFn: (change: Record<string, unknown>) => api.post<Result>('/library/bulk', { ids, ...change }),
-    onSuccess: (d) => {
-      void qc.invalidateQueries({ queryKey: ['library'] })
-      void qc.invalidateQueries({ queryKey: ['item'] })
+    mutationFn: ({ ids, change }: { ids: number[]; change: Record<string, unknown> }) => inBatches(ids, change),
+    onSuccess: (d, { ids }) => {
       if (d.deleted !== undefined) {
         setConfirm(false)
         onClear()
         if (d.failures?.length) notify.error(`${d.deleted} removed, ${d.failures.length} could not be`, d.failures[0])
         else notify.success(`${d.deleted} removed`)
-      } else if (d.searching) notify.info(`Searching ${n} ${noun}`, 'This runs in the background.')
+      } else if (d.searching) notify.info(`Searching ${ids.length} ${nounFor(ids.length)}`, 'This runs in the background.')
       else notify.success(`${d.updated ?? 0} updated`)
     },
-    onError: (e) => notify.error(errorMessage(e)),
+    onError: (e) => (e instanceof Stopped ? notify.error(e.message, e.why) : notify.error(errorMessage(e))),
+    // Also after a failure: some batches may have gone through.
+    onSettled: () => {
+      for (const k of ['library', 'item', 'wanted', 'home']) void qc.invalidateQueries({ queryKey: [k] })
+    },
   })
+  // While it runs the list may already be shrinking: the number asked for is the one to show.
+  const n = run.isPending ? run.variables.ids.length : ids.length
+  const noun = nounFor(n)
+  const apply = (change: Record<string, unknown>) => run.mutate({ ids, change })
   const roots = (opts.data?.roots ?? []).filter((r) => r.media_type === type)
   const pick = 'h-9 w-52! shrink-0'
 
@@ -51,13 +87,13 @@ export function LibraryActions({ type, ids, hidden, onClear }: { type: MediaType
           {n} selected
           {hidden > 0 && <span className="font-normal text-muted"> ({hidden} more hidden by the filters)</span>}
         </p>
-        <Button size="sm" disabled={run.isPending} onClick={() => run.mutate({ monitored: true })}>
+        <Button size="sm" disabled={run.isPending} onClick={() => apply({ monitored: true })}>
           Monitor
         </Button>
-        <Button size="sm" disabled={run.isPending} onClick={() => run.mutate({ monitored: false })}>
+        <Button size="sm" disabled={run.isPending} onClick={() => apply({ monitored: false })}>
           Stop monitoring
         </Button>
-        <Select aria-label="Change quality preset" className={pick} value="" disabled={run.isPending} onChange={(e) => e.target.value && run.mutate({ preset_id: Number(e.target.value) })}>
+        <Select aria-label="Change quality preset" className={pick} value="" disabled={run.isPending} onChange={(e) => e.target.value && apply({ preset_id: Number(e.target.value) })}>
           <option value="">Quality preset...</option>
           {(opts.data?.presets ?? []).map((p) => (
             <option key={p.id} value={p.id}>
@@ -66,7 +102,7 @@ export function LibraryActions({ type, ids, hidden, onClear }: { type: MediaType
           ))}
         </Select>
         {roots.length > 1 && (
-          <Select aria-label="Change library folder" className={pick} value="" disabled={run.isPending} onChange={(e) => e.target.value && run.mutate({ root_folder_id: Number(e.target.value) })}>
+          <Select aria-label="Change library folder" className={pick} value="" disabled={run.isPending} onChange={(e) => e.target.value && apply({ root_folder_id: Number(e.target.value) })}>
             <option value="">Library folder...</option>
             {roots.map((r) => (
               <option key={r.id} value={r.id}>
@@ -76,7 +112,7 @@ export function LibraryActions({ type, ids, hidden, onClear }: { type: MediaType
           </Select>
         )}
         {type === 'tv' && (
-          <Select aria-label="Change which episodes are monitored" className={pick} value="" disabled={run.isPending} onChange={(e) => e.target.value && run.mutate({ monitor_mode: e.target.value })}>
+          <Select aria-label="Change which episodes are monitored" className={pick} value="" disabled={run.isPending} onChange={(e) => e.target.value && apply({ monitor_mode: e.target.value })}>
             <option value="">Episodes to monitor...</option>
             {(opts.data?.monitor_modes ?? []).map((m) => (
               <option key={m} value={m}>
@@ -85,7 +121,7 @@ export function LibraryActions({ type, ids, hidden, onClear }: { type: MediaType
             ))}
           </Select>
         )}
-        <Button size="sm" icon={<Search />} disabled={run.isPending} onClick={() => run.mutate({ search: true })}>
+        <Button size="sm" icon={<Search />} disabled={run.isPending} onClick={() => apply({ search: true })}>
           Search
         </Button>
         <Button size="sm" variant="danger" icon={<Trash2 />} disabled={run.isPending} onClick={() => (setFiles(false), setExclude(false), setConfirm(true))}>
@@ -102,7 +138,7 @@ export function LibraryActions({ type, ids, hidden, onClear }: { type: MediaType
         footer={
           <>
             <Button onClick={close}>Cancel</Button>
-            <Button variant="danger" loading={run.isPending} onClick={() => run.mutate({ delete: true, delete_files: files, exclude })}>
+            <Button variant="danger" loading={run.isPending} onClick={() => apply({ delete: true, delete_files: files, exclude })}>
               Remove {n}
             </Button>
           </>

@@ -12,6 +12,7 @@ import { PosterCard, PosterGrid, PosterStatus } from '@/ui/media'
 
 import { LibraryFilters } from './LibraryFilters'
 import { LibraryTable, useMonitorToggle, usePresetName } from './LibraryTable'
+import { More } from './More'
 import { filterRows, noFilters, readPrefs, readView, savePrefs, sortRows, sorts, writeView, type Dir, type Filters, type Layout, type SortKey, type View } from './libraryView'
 
 const addressNow = () => new URLSearchParams(window.location.search)
@@ -86,60 +87,76 @@ function useView(type: MediaType) {
   }
 }
 
-const places = new Map<string, number>()
+const STEP = 200
+const places = new Map<string, { top: number; limit: number }>()
 
-/** Back from a title returns to the same place in the list, not only the same list. */
-function useSamePlace(ready: boolean) {
+/**
+ * Draws a long list in steps, and brings Back from a title to the same place
+ * in it, not only to the same list.
+ */
+function useSteps(ready: boolean, view: View) {
   const { key } = useLocation()
   const back = useNavigationType() === 'POP'
-  const here = useRef(key)
+  const [from] = useState(() => (back ? places.get(key) : undefined))
+  const [limit, setLimit] = useState(from?.limit ?? STEP)
+  const [drawn, setDrawn] = useState(view)
+  if (drawn !== view) {
+    // Another view starts from its top.
+    setDrawn(view)
+    setLimit(STEP)
+  }
+  const here = useRef({ key, limit })
   const done = useRef(false)
   useLayoutEffect(() => {
-    here.current = key
-  }, [key])
+    here.current = { key, limit }
+  }, [key, limit])
   useLayoutEffect(() => {
     if (!ready || done.current) return
     done.current = true
-    const at = places.get(here.current)
-    if (back && at) document.getElementById('main')?.scrollTo(0, at)
-  }, [ready, back])
-  useLayoutEffect(() => () => void places.set(here.current, document.getElementById('main')?.scrollTop ?? 0), [])
+    if (from) document.getElementById('main')?.scrollTo(0, from.top)
+  }, [ready, from])
+  useLayoutEffect(() => () => void places.set(here.current.key, { top: document.getElementById('main')?.scrollTop ?? 0, limit: here.current.limit }), [])
+  const more = useCallback(() => setLimit((n) => n + STEP), [])
+  return { limit, more }
 }
 
 /** Kept apart, with the tables, so typing in the filter box does not redraw a big library on every key. */
-const Posters = memo(function Posters({ type, rows }: { type: MediaType; rows: LibraryRow[] }) {
+const Posters = memo(function Posters({ type, rows, limit, onMore }: { type: MediaType; rows: LibraryRow[]; limit: number; onMore: () => void }) {
   const { can } = useMe()
   const toggleMonitor = useMonitorToggle(type)
   return (
-    <PosterGrid>
-      {rows.map((r) => (
-        <div key={r.id} className="group/title relative">
-          <PosterCard
-            to={`/library/${r.id}`}
-            src={r.poster_url}
-            title={r.title}
-            type={r.media_type}
-            subtitle={type === 'tv' ? `${r.year || ''}${r.episode_count ? ` · ${r.episode_have}/${r.episode_count} episodes` : ''}` : r.year || ''}
-            badge={<PosterStatus status={r.status} monitored={r.monitored} ended={r.series_status === 'ended'} />}
-          />
-          {can('editor') && (
-            // Beside the link, not inside it. Touch screens have no hover to show it with, so there it is in the table only.
-            <div className="pointer-events-none absolute inset-x-0 top-0 flex aspect-2/3 items-end justify-end p-2 [@media(hover:none)]:hidden">
-              <button
-                type="button"
-                aria-label={`Monitor ${r.title}`}
-                title={r.monitored ? 'Stop monitoring' : 'Monitor'}
-                aria-pressed={r.monitored}
-                onClick={() => toggleMonitor(r)}
-                className="pointer-events-auto flex size-8 items-center justify-center rounded-full bg-black/70 text-white opacity-0 backdrop-blur-sm transition-opacity group-hover/title:opacity-100 hover:bg-black/85 focus-visible:opacity-100 [&_svg]:size-4"
-              >
-                {r.monitored ? <Bookmark className="fill-current" /> : <BookmarkX />}
-              </button>
-            </div>
-          )}
-        </div>
-      ))}
-    </PosterGrid>
+    <>
+      <PosterGrid>
+        {rows.slice(0, limit).map((r) => (
+          <div key={r.id} className="group/title relative">
+            <PosterCard
+              to={`/library/${r.id}`}
+              src={r.poster_url}
+              title={r.title}
+              type={r.media_type}
+              subtitle={type === 'tv' ? `${r.year || ''}${r.episode_count ? ` · ${r.episode_have}/${r.episode_count} episodes` : ''}` : r.year || ''}
+              badge={<PosterStatus status={r.status} monitored={r.monitored} ended={r.series_status === 'ended'} />}
+            />
+            {can('editor') && (
+              // Beside the link, not inside it. Touch screens have no hover to show it with, so there it is in the table only.
+              <div className="pointer-events-none absolute inset-x-0 top-0 flex aspect-2/3 items-end justify-end p-2 [@media(hover:none)]:hidden">
+                <button
+                  type="button"
+                  aria-label={`Monitor ${r.title}`}
+                  title={r.monitored ? 'Stop monitoring' : 'Monitor'}
+                  aria-pressed={r.monitored}
+                  onClick={() => toggleMonitor(r)}
+                  className="pointer-events-auto flex size-8 items-center justify-center rounded-full bg-black/70 text-white opacity-0 backdrop-blur-sm transition-opacity group-hover/title:opacity-100 hover:bg-black/85 focus-visible:opacity-100 [&_svg]:size-4"
+                >
+                  {r.monitored ? <Bookmark className="fill-current" /> : <BookmarkX />}
+                </button>
+              </div>
+            )}
+          </div>
+        ))}
+      </PosterGrid>
+      <More shown={limit} of={rows.length} onMore={onMore} />
+    </>
   )
 })
 
@@ -152,11 +169,11 @@ export function Library({ type }: { type: MediaType }) {
     setPicked(new Set())
   }
   const q = useQuery({ queryKey: ['library', type], queryFn: () => api.get<LibraryRow[]>(`/library?type=${type}`) })
-  useSamePlace(!!q.data)
   const noun = type === 'tv' ? 'series' : 'films'
   const library = useMemo(() => q.data ?? [], [q.data])
   // The box answers every key; a big list may follow a moment later.
   const view = useDeferredValue(v.view)
+  const steps = useSteps(!!q.data, view)
   const presetName = usePresetName()
   const rows = useMemo(() => sortRows(filterRows(library, view), view.sort, view.dir, presetName), [library, view, presetName])
   const total = library.length
@@ -196,6 +213,7 @@ export function Library({ type }: { type: MediaType }) {
           rows={library}
           shown={rows.length}
           view={v.view}
+          counted={view}
           onText={v.typing}
           onTextDone={v.typed}
           onFilter={v.filter}
@@ -230,9 +248,9 @@ export function Library({ type }: { type: MediaType }) {
           No {noun} fit all the filters that are on.
         </Empty>
       ) : v.layout === 'table' ? (
-        <LibraryTable type={type} library={library} rows={rows} sort={view.sort} dir={view.dir} onSort={sortBy} picked={picked} setPicked={setPicked} />
+        <LibraryTable type={type} library={library} rows={rows} sort={view.sort} dir={view.dir} onSort={sortBy} limit={steps.limit} onMore={steps.more} picked={picked} setPicked={setPicked} />
       ) : (
-        <Posters type={type} rows={rows} />
+        <Posters type={type} rows={rows} limit={steps.limit} onMore={steps.more} />
       )}
     </div>
   )

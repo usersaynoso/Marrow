@@ -120,8 +120,16 @@ const plain = (s: string) =>
     .replace(/\p{M}/gu, '')
     .toLowerCase()
 
+// Worked out once for each row: a filter being typed asks for every title on every key.
+const plainTitles = new WeakMap<LibraryRow, string>()
+function plainTitle(r: LibraryRow): string {
+  let t = plainTitles.get(r)
+  if (t === undefined) plainTitles.set(r, (t = plain(r.title)))
+  return t
+}
+
 const tests: Record<keyof Filters, (r: LibraryRow, want: string) => boolean> = {
-  q: (r, want) => plain(r.title).includes(want),
+  q: (r, want) => plainTitle(r).includes(want),
   status: (r, want) => shownStatus(r) === want,
   monitored: (r, want) => monitoredKey(r) === want,
   preset: (r, want) => presetKey(r) === want,

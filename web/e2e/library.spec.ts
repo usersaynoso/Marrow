@@ -245,15 +245,17 @@ test('series can be sorted and filtered by what is missing, apart from the films
 })
 
 test('back from a title returns to the same place in a long list', async ({ page }) => {
-  await seed(page, 'movie', Array.from({ length: 120 }, (_, i) => row(i + 1, `Film ${String(i + 1).padStart(3, '0')}`)))
+  await seed(page, 'movie', Array.from({ length: 600 }, (_, i) => row(i + 1, `Film ${String(i + 1).padStart(3, '0')}`)))
   await page.goto('/movies')
-  await page.getByRole('link', { name: 'Film 100' }).scrollIntoViewIfNeeded()
+  // Far enough down that more had to be drawn on the way.
+  await page.getByRole('link', { name: 'Film 200' }).scrollIntoViewIfNeeded()
+  await page.getByRole('link', { name: 'Film 350' }).scrollIntoViewIfNeeded()
   const at = await page.locator('#main').evaluate((el) => el.scrollTop)
   expect(at).toBeGreaterThan(500)
-  await page.getByRole('link', { name: 'Film 100' }).click()
-  await expect(page.getByRole('heading', { level: 1, name: 'Film 100' })).toBeVisible()
+  await page.getByRole('link', { name: 'Film 350' }).click()
+  await expect(page.getByRole('heading', { level: 1, name: 'Film 350' })).toBeVisible()
   await page.goBack()
-  await expect(page.getByRole('link', { name: 'Film 100' })).toBeInViewport()
+  await expect(page.getByRole('link', { name: 'Film 350' })).toBeInViewport()
   expect(Math.abs((await page.locator('#main').evaluate((el) => el.scrollTop)) - at)).toBeLessThan(5)
 })
 
@@ -264,4 +266,46 @@ test('the table fits a phone, with the disk space in view', async ({ page }) => 
   await page.getByRole('button', { name: 'Table', exact: true }).click()
   await expect(page.getByRole('row', { name: /Casino/ }).getByText('8.38 GB')).toBeInViewport()
   expect(await page.locator('table').evaluate((el) => el.parentElement!.scrollWidth - el.parentElement!.clientWidth)).toBeLessThanOrEqual(0)
+})
+
+test('a very big library: drawn in steps, quick to filter, and changed in batches', async ({ page }) => {
+  const many = Array.from({ length: 4500 }, (_, i) => row(i + 1, `Film ${String(i + 1).padStart(4, '0')}`, { size_bytes: 1e9 }))
+  await seed(page, 'movie', many)
+  const sizes: number[] = []
+  let failAt = 0
+  await page.route('**/api/v1/library/bulk', (r) => {
+    const body = r.request().postDataJSON()
+    sizes.push(body.ids.length)
+    if (sizes.length === failAt) return r.fulfill({ status: 500, json: { error: 'The disk is full' } })
+    return r.fulfill({ json: body.delete ? { deleted: body.ids.length, failures: [] } : { updated: body.ids.length } })
+  })
+  await page.goto('/movies')
+  await page.getByRole('button', { name: 'Table', exact: true }).click()
+  await expect(titles(page)).toHaveCount(200)
+  await titles(page).last().scrollIntoViewIfNeeded()
+  await expect.poll(() => titles(page).count()).toBeGreaterThan(200)
+
+  // The total and select all cover every title, drawn or not.
+  await expect(page.getByText('Disk space used: 4.09 TB')).toBeAttached()
+  await page.getByLabel('Select all').check()
+  await page.getByRole('button', { name: 'Monitor', exact: true }).click()
+  await expect(page.getByText('4500 updated')).toBeVisible()
+  expect(sizes).toEqual([2000, 2000, 500])
+
+  // A batch that is refused stops the rest, and says how far it got.
+  sizes.length = 0
+  failAt = 2
+  await page.getByRole('button', { name: 'Remove', exact: true }).click()
+  await page.getByRole('dialog', { name: 'Remove 4500 films?' }).getByRole('button', { name: 'Remove 4500' }).click()
+  await expect(page.getByText('Stopped after 2000 of 4500')).toBeVisible()
+  await expect(page.getByText('The disk is full')).toBeVisible()
+  expect(sizes).toEqual([2000, 2000])
+  await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click()
+
+  // Quick typing after "/" loses nothing.
+  await page.getByRole('heading', { level: 1 }).click()
+  await page.keyboard.press('/')
+  await page.keyboard.type('film 4321')
+  await expect(page.getByLabel('Filter films')).toHaveValue('film 4321')
+  await expect(titles(page)).toHaveText(['Film 4321'])
 })

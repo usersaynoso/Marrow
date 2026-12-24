@@ -6,7 +6,7 @@ import { memo, useCallback, type Dispatch, type ReactNode, type SetStateAction }
 import { Link } from 'react-router'
 
 import { api, errorMessage } from '@/lib/api'
-import { fmtBytes, fmtDate } from '@/lib/format'
+import { fmtBytes, fmtDateShort, fmtDateTime } from '@/lib/format'
 import { useMe } from '@/lib/session'
 import type { LibraryRow, MediaType } from '@/lib/types'
 import { IconButton, Panel, cx } from '@/ui/kit'
@@ -14,6 +14,7 @@ import { StatusBadge, useLibraryOptions } from '@/ui/media'
 import { notify } from '@/ui/toast'
 
 import { LibraryActions } from './LibraryActions'
+import { More } from './More'
 import { sorts, type Dir, type SortKey } from './libraryView'
 
 /** Switches monitoring for one title. The list changes at once and goes back if the server refuses. */
@@ -56,11 +57,14 @@ type Props = {
   sort: SortKey
   dir: Dir
   onSort: (k: SortKey) => void
+  /** How many rows to draw. Ticks and totals still cover every one. */
+  limit: number
+  onMore: () => void
   picked: Set<number>
   setPicked: Dispatch<SetStateAction<Set<number>>>
 }
 
-export const LibraryTable = memo(function LibraryTable({ type, library, rows, sort, dir, onSort, picked, setPicked }: Props) {
+export const LibraryTable = memo(function LibraryTable({ type, library, rows, sort, dir, onSort, limit, onMore, picked, setPicked }: Props) {
   const { can } = useMe()
   const presetName = usePresetName()
   const toggleMonitor = useMonitorToggle(type)
@@ -83,6 +87,9 @@ export const LibraryTable = memo(function LibraryTable({ type, library, rows, so
       }
       return next
     })
+  // Added gives way first when it is tight, sooner for series, which have one more column. Disk space is then the last one.
+  const narrow = type === 'tv' ? 'max-[1152px]:hidden' : 'max-md:hidden'
+  const last = type === 'tv' ? 'max-[1152px]:pr-4' : 'max-md:pr-4'
   const Arrow = dir === 'asc' ? ArrowUp : ArrowDown
   const head = (k: SortKey, label: ReactNode, cls?: string): ReactNode => (
     <th aria-sort={sort === k ? (dir === 'asc' ? 'ascending' : 'descending') : undefined} className={cx('px-2 py-2.5 font-semibold', cls)}>
@@ -110,19 +117,19 @@ export const LibraryTable = memo(function LibraryTable({ type, library, rows, so
                 {type === 'tv' && head('missing', 'Episodes', 'max-md:hidden')}
                 {head('monitored', <span className="max-sm:sr-only">Monitored</span>)}
                 {head('preset', 'Preset', 'max-md:hidden')}
-                {head('size', 'Disk space', 'text-right max-xl:pr-4')}
-                {head('added', 'Added', 'pr-4 max-xl:hidden')}
+                {head('size', 'Disk space', cx('text-right', last))}
+                {head('added', 'Added', cx('pr-4', narrow))}
               </tr>
             </thead>
             <tbody className="divide-y divide-line">
-              {rows.map((r) => (
+              {rows.slice(0, limit).map((r) => (
                 <tr key={r.id} className={picked.has(r.id) && ticks ? 'bg-accent/8' : 'hover:bg-ink/4'}>
                   {ticks && (
                     <td className="py-2 pr-2 pl-4">
                       <input type="checkbox" aria-label={`Select ${r.title}`} checked={picked.has(r.id)} onChange={() => toggle(r.id)} className="size-4 accent-(--accent)" />
                     </td>
                   )}
-                  <td className={cx('min-w-36 px-2 py-2 font-medium', !ticks && 'pl-4')}>
+                  <td className={cx('min-w-32 px-2 py-2 font-medium', !ticks && 'pl-4')}>
                     <Link to={`/library/${r.id}`} className="hover:text-accent hover:underline">
                       {r.title}
                     </Link>
@@ -154,7 +161,7 @@ export const LibraryTable = memo(function LibraryTable({ type, library, rows, so
                     )}
                   </td>
                   <td className="px-2 py-2 text-muted max-md:hidden">{presetName(r.preset_id)}</td>
-                  <td className="px-2 py-2 text-right whitespace-nowrap text-muted tabular-nums max-xl:pr-4">
+                  <td className={cx('px-2 py-2 text-right whitespace-nowrap text-muted tabular-nums', last)}>
                     {r.size_bytes > 0 ? (
                       fmtBytes(r.size_bytes)
                     ) : (
@@ -164,12 +171,15 @@ export const LibraryTable = memo(function LibraryTable({ type, library, rows, so
                       </>
                     )}
                   </td>
-                  <td className="py-2 pr-4 pl-2 whitespace-nowrap text-muted max-xl:hidden">{fmtDate(r.added_at)}</td>
+                  <td className={cx('py-2 pr-4 pl-2 whitespace-nowrap text-muted tabular-nums', narrow)} title={fmtDateTime(r.added_at)}>
+                    {fmtDateShort(r.added_at)}
+                  </td>
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
+        <More shown={limit} of={rows.length} onMore={onMore} />
         <p className="flex flex-wrap justify-between gap-x-4 border-t border-line px-4 py-2.5 text-[13px] text-muted">
           <span>
             {rows.length} {type === 'tv' ? 'series' : rows.length === 1 ? 'film' : 'films'}
