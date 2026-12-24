@@ -206,6 +206,7 @@ type episode struct {
 	AirDate  string
 	Title    string
 	Runtime  int64
+	Wanted   bool // monitored
 }
 
 func (s *Service) loadQueue(ctx context.Context, id int64) (*queueRow, error) {
@@ -238,7 +239,7 @@ func (s *Service) loadItem(ctx context.Context, id int64) (*item, error) {
 }
 
 func (s *Service) loadEpisodes(ctx context.Context, itemID int64) ([]episode, error) {
-	rows, err := s.DB.QueryContext(ctx, `SELECT id, season_number, episode_number, dvd_season, dvd_episode, absolute_number, air_date, title, runtime_seconds FROM episodes WHERE media_item_id = ? ORDER BY season_number, episode_number`, itemID)
+	rows, err := s.DB.QueryContext(ctx, `SELECT id, season_number, episode_number, dvd_season, dvd_episode, absolute_number, air_date, title, runtime_seconds, monitored FROM episodes WHERE media_item_id = ? ORDER BY season_number, episode_number`, itemID)
 	if err != nil {
 		return nil, err
 	}
@@ -246,7 +247,7 @@ func (s *Service) loadEpisodes(ctx context.Context, itemID int64) ([]episode, er
 	var out []episode
 	for rows.Next() {
 		var e episode
-		if err := rows.Scan(&e.ID, &e.Season, &e.Number, &e.DVDS, &e.DVDE, &e.Absolute, &e.AirDate, &e.Title, &e.Runtime); err != nil {
+		if err := rows.Scan(&e.ID, &e.Season, &e.Number, &e.DVDS, &e.DVDE, &e.Absolute, &e.AirDate, &e.Title, &e.Runtime, &e.Wanted); err != nil {
 			return nil, err
 		}
 		out = append(out, e)
@@ -301,6 +302,28 @@ type unit struct {
 	episodes []episode
 	parsed   *release.Release
 	info     *mediainfo.Info
+}
+
+// splitUnmonitored sets aside the files of a download that hold only
+// unmonitored episodes: a season pack brings them along with the ones that
+// were wanted. A download with no monitored episode in it at all was chosen
+// by hand, so everything in it is kept.
+func splitUnmonitored(units []unit) (keep, unwanted []unit) {
+	for _, u := range units {
+		wanted := len(u.episodes) == 0 // a film
+		for _, e := range u.episodes {
+			wanted = wanted || e.Wanted
+		}
+		if wanted {
+			keep = append(keep, u)
+		} else {
+			unwanted = append(unwanted, u)
+		}
+	}
+	if len(keep) == 0 {
+		return units, nil
+	}
+	return keep, unwanted
 }
 
 // outcome is how an import ended.
@@ -480,7 +503,7 @@ func (s *Service) run(ctx context.Context, q *queueRow, it *item, force bool) (o
 
 	// Work out what each video is.
 	relParsed := release.Parse(q.Title)
-	var units []unit
+	var units, unwanted []unit
 	if it.Type == "movie" {
 		units = []unit{{file: sorted.videos[0], parsed: release.Parse(sorted.videos[0].name())}}
 	} else {
@@ -523,6 +546,12 @@ func (s *Service) run(ctx context.Context, q *queueRow, it *item, force bool) (o
 			out.quarantine = "Marrow could not tell which episodes these files are: " + strings.Join(out.skipped, "; ")
 			return
 		}
+	}
+
+	only := len(units) == 1
+	units, unwanted = splitUnmonitored(units)
+	for _, u := range unwanted {
+		out.skipped = append(out.skipped, u.file.name()+" (not monitored)")
 	}
 
 	b, meta, err := s.Store.Get(ctx, it.BackendID)
@@ -575,7 +604,7 @@ func (s *Service) run(ctx context.Context, q *queueRow, it *item, force bool) (o
 		out.imported = append(out.imported, res.fileIDs...)
 		out.upgraded = out.upgraded || res.upgraded
 		out.linked = out.linked || res.linked
-		s.importSubs(ctx, res.fileIDs, u, sorted, len(units) == 1)
+		s.importSubs(ctx, res.fileIDs, u, sorted, only)
 	}
 	if len(badFiles) > 0 && len(out.imported) == 0 && len(out.skipped) == 0 {
 		out.fail = fmt.Sprintf("fake or damaged release: %s is not a playable video", badFiles[0])
@@ -583,6 +612,15 @@ func (s *Service) run(ctx context.Context, q *queueRow, it *item, force bool) (o
 	}
 	for _, f := range badFiles {
 		out.skipped = append(out.skipped, f+" (not a playable video)")
+	}
+	// Nothing else needs the unmonitored files of a Usenet download. A
+	// torrent keeps its own, because it is still seeding them.
+	if q.Protocol != "torrent" {
+		for _, u := range unwanted {
+			if err := os.Remove(u.file.Path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+				s.Log.Warn("could not delete an unmonitored episode from a download", "file", u.file.name(), "err", err)
+			}
+		}
 	}
 
 	if s.Recompute != nil {

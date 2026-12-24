@@ -293,6 +293,7 @@ func (e *Engine) evaluate(ctx context.Context, it *item, p *scoring.Preset, eps 
 			wanted := 0
 			var minTier *int
 			var held int64
+			wantedRun := 0
 			allHave := true
 			for _, ep := range matched {
 				c.EpisodeIDs = append(c.EpisodeIDs, ep.ID)
@@ -304,24 +305,31 @@ func (e *Engine) evaluate(ctx context.Context, it *item, p *scoring.Preset, eps 
 					run = 45 * 60
 				}
 				sctx.RuntimeSeconds += run
-				held += ep.Size
-				if want == nil || want[ep.ID] {
-					wanted++
+				if ep.InQueue {
+					extra = append(extra, "one of its episodes is already downloading")
 				}
+				// Only the episodes that are wanted say whether the release
+				// is worth having. The others in a pack are not imported.
+				if want != nil && !want[ep.ID] {
+					continue
+				}
+				wanted++
+				wantedRun += run
+				held += ep.Size
 				if ep.Tier == nil {
 					allHave = false
 				} else if minTier == nil || *ep.Tier < *minTier {
 					minTier = ep.Tier
-				}
-				if ep.InQueue {
-					extra = append(extra, "one of its episodes is already downloading")
 				}
 			}
 			if wanted == 0 {
 				continue
 			}
 			if allHave {
-				sctx.CurrentTier, sctx.CurrentBytes = minTier, held
+				// The release's size is for everything in it, so what is held
+				// is scaled up to the same running time before they are compared.
+				sctx.CurrentTier = minTier
+				sctx.CurrentBytes = int64(float64(held) * float64(sctx.RuntimeSeconds) / float64(wantedRun))
 			}
 		}
 		sc := &scoring.Candidate{Title: r.Title, Release: rel, SizeBytes: r.SizeBytes, Protocol: r.Protocol, Seeders: r.Seeders, Leechers: r.Leechers, AgeHours: r.AgeHours(now), Grabs: r.Grabs, Passworded: r.Passworded, Priority: r.Priority}
@@ -331,7 +339,7 @@ func (e *Engine) evaluate(ctx context.Context, it *item, p *scoring.Preset, eps 
 		}
 		if blocked(blocks, &r) {
 			c.Blocked = true
-			extra = append(extra, "on the blocklist after an earlier failure")
+			extra = append(extra, "on the blocklist")
 		}
 		if len(extra) > 0 {
 			c.Decision.Accepted = false

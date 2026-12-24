@@ -86,7 +86,7 @@ export function Home() {
 
   return (
     <div>
-      <PageHeader title={`${greeting}, ${account?.display_name || account?.username}`} />
+      <PageHeader title={`${greeting}, ${account?.display_name || account?.username}`} tab="Home" />
       <form
         role="search"
         className="relative mb-8"

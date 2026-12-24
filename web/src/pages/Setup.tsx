@@ -7,6 +7,7 @@ import { MIN_PASSWORD, PASSWORD_HINT, PASSWORD_TOO_SHORT } from '@/lib/password'
 import { useRefreshStatus, useStatus } from '@/lib/session'
 import { Logo } from '@/shell/Shell'
 import { Button, Card, ErrorNote, Field, Input, Note, Toggle } from '@/ui/kit'
+import { PageTitle } from '@/ui/title'
 import { Advanced } from '@/ui/overlay'
 
 /** First-run wizard: create the admin account and choose how the LAN is treated. */
@@ -35,6 +36,7 @@ export function Setup() {
     <div className="flex min-h-full items-center justify-center p-4">
       <Card className="anim-rise w-full max-w-md p-7">
         <Logo size="lg" />
+        <PageTitle title="Set up" />
         <h1 className="mt-6 text-xl font-semibold tracking-tight">Welcome. Let's set up your admin account.</h1>
         <p className="mt-1 text-sm text-muted">This account can change every setting. You can add more people afterwards.</p>
 

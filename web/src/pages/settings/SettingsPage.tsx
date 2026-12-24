@@ -51,7 +51,7 @@ export function SettingsPage() {
   }, [])
   return (
     <>
-      <PageHeader title={current ? current.label : 'Settings'} subtitle={current?.blurb} />
+      <PageHeader title={current ? current.label : 'Settings'} subtitle={current?.blurb} tab={current ? `${current.label} - Settings` : 'Settings'} />
       <div className="flex flex-col gap-6 lg:flex-row">
         <nav ref={navRef} aria-label="Settings sections" className="flex shrink-0 gap-1 overflow-x-auto pb-1 lg:sticky lg:top-0 lg:max-h-[calc(100dvh-var(--nav-top,7rem)-2rem)] lg:w-52 lg:flex-col lg:self-start lg:overflow-y-auto lg:pb-0">
           {groups.map((g, i) => (

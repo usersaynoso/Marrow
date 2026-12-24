@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/usersaynoso/marrow/internal/auth"
+	"github.com/usersaynoso/marrow/internal/engine"
 	"github.com/usersaynoso/marrow/internal/mediafiles"
 	"github.com/usersaynoso/marrow/internal/mediainfo"
 	"github.com/usersaynoso/marrow/internal/mediasync"
@@ -495,11 +496,17 @@ func (s *Server) trashRoutes() {
 		return ok(w, map[string]any{"deleted": n})
 	})
 
-	// Deleting one file sends it to the trash.
+	// Deleting one file sends it to the trash. With ?blocklist=true the
+	// release it came from is never grabbed again, and another is looked for.
 	s.handle("DELETE /api/v1/files/{id}", auth.RoleEditor, func(w http.ResponseWriter, r *http.Request) error {
 		id, err := pathID(r, "id")
 		if err != nil {
 			return err
+		}
+		var rel engine.FileRelease
+		block := r.URL.Query().Get("blocklist") == "true"
+		if block {
+			rel, block = s.Engine.ReleaseOfFile(r.Context(), id)
 		}
 		if err := s.Files.Trash(r.Context(), id, "deleted"); err != nil {
 			if errors.Is(err, mediafiles.ErrNoFile) {
@@ -507,7 +514,10 @@ func (s *Server) trashRoutes() {
 			}
 			return errf(http.StatusBadGateway, "%v", err)
 		}
-		s.audit(r, "file.delete", fmt.Sprint(id), nil)
+		if block {
+			s.Engine.RejectRelease(context.WithoutCancel(r.Context()), rel)
+		}
+		s.audit(r, "file.delete", fmt.Sprint(id), map[string]any{"blocklist": block})
 		return noContent(w)
 	})
 

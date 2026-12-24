@@ -6,6 +6,7 @@ import { Link, useParams } from 'react-router'
 import { api } from '@/lib/api'
 import type { Tile } from '@/lib/types'
 import { Button, Empty, IconButton, Spinner } from '@/ui/kit'
+import { PageTitle } from '@/ui/title'
 
 /**
  * An embedded service tab. The frame gets the whole content area and no glass
@@ -28,6 +29,7 @@ export function PortalTab() {
   const mixed = window.location.protocol === 'https:' && tile.url.startsWith('http://')
   return (
     <div className="flex h-full flex-col gap-2">
+      <PageTitle title={tile.title} />
       <div className="flex items-center gap-2 px-1">
         <Link to="/" aria-label="Back to home" className="inline-flex size-9 items-center justify-center rounded-full text-muted hover:bg-ink/8 hover:text-ink">
           <ArrowLeft className="size-[18px]" />

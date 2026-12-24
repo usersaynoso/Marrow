@@ -7,6 +7,7 @@ import { api, errorMessage } from '@/lib/api'
 import { useRefreshStatus, useStatus } from '@/lib/session'
 import { Logo } from '@/shell/Shell'
 import { Button, Card, ErrorNote, Field, Input } from '@/ui/kit'
+import { PageTitle } from '@/ui/title'
 
 export function Login() {
   const { data } = useStatus()
@@ -35,6 +36,7 @@ export function Login() {
     <div className="flex min-h-full items-center justify-center p-4">
       <Card className="anim-rise w-full max-w-sm p-7">
         <Logo size="lg" />
+        <PageTitle title="Sign in" />
         <h1 className="mt-6 text-xl font-semibold tracking-tight">{needTotp ? 'Two-factor code' : 'Sign in'}</h1>
         <form onSubmit={submit} className="mt-5 space-y-4">
           {needTotp ? (

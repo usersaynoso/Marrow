@@ -79,6 +79,8 @@ export type MediaFile = {
   release_group: string
   release_title: string
   duration_seconds: number
+  /** Marrow downloaded it, so its release can be blocked. */
+  grabbed: boolean
 }
 export type ItemDetail = {
   item: LibraryRow & {

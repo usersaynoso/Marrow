@@ -12,7 +12,7 @@ import { fmtBytes, fmtDuration } from '@/lib/format'
 import { useMe } from '@/lib/session'
 import { languageName, sourceNames, type ItemDetail, type MediaFile, type SubtitleTrack } from '@/lib/types'
 import { itemSlots } from '@/pages/Item'
-import { Badge, Button, ErrorNote, IconButton, Note, Panel, Spinner } from '@/ui/kit'
+import { Badge, Button, Checkbox, ErrorNote, IconButton, Note, Panel, Spinner } from '@/ui/kit'
 import { Modal } from '@/ui/overlay'
 import { notify } from '@/ui/toast'
 
@@ -131,12 +131,19 @@ function FileDialog({ d, file, onClose }: { d: ItemDetail; file: MediaFile; onCl
   const qc = useQueryClient()
   const { can } = useMe()
   const [confirming, setConfirming] = useState(false)
+  // Ticked to begin with: a file worth deleting is rarely worth fetching again.
+  const [block, setBlock] = useState(true)
+  const blocking = file.grabbed && block
+  const episode = d.seasons.flatMap((s) => s.episodes).find((e) => e.id === file.episode_id)
+  const monitored = d.item.monitored && (episode?.monitored ?? true)
   const del = useMutation({
-    mutationFn: () => api.del(`/files/${file.id}`),
+    mutationFn: () => api.del(`/files/${file.id}?blocklist=${blocking}`),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ['item', d.item.id] })
       void qc.invalidateQueries({ queryKey: ['trash'] })
-      notify.success('Moved to the trash', 'It can be put back from Settings > Trash.')
+      void qc.invalidateQueries({ queryKey: ['blocklist'] })
+      if (blocking) notify.success('Deleted, and the release is blocked', monitored ? 'Marrow is looking for another.' : 'It is listed under Activity > Blocklist.')
+      else notify.success('Moved to the trash', 'It can be put back from Settings > Trash.')
       onClose()
     },
     onError: (e) => notify.error('Could not delete the file', errorMessage(e)),
@@ -149,7 +156,10 @@ function FileDialog({ d, file, onClose }: { d: ItemDetail; file: MediaFile; onCl
       footer={
         confirming ? (
           <>
-            <span className="mr-auto text-[13px] text-muted">Send this file to the trash?</span>
+            <div className="flex w-full flex-col gap-1.5">
+              <span className="text-[13px] text-muted">Send this file to the trash?</span>
+              {file.grabbed && <Checkbox checked={block} onChange={setBlock} label={monitored ? 'Never grab this release again, and look for another' : 'Never grab this release again'} />}
+            </div>
             <Button variant="quiet" onClick={() => setConfirming(false)}>
               Keep it
             </Button>

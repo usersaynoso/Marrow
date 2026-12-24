@@ -27,6 +27,7 @@ import { GlassButton, GlassCard, GlassTabs } from '@/components/liquid-glass'
 import { RangeSlider } from '@/components/liquid-glass/controls/RangeSlider'
 import { Switch } from '@/components/liquid-glass/controls/Switch'
 import { useTheme } from '@/lib/theme'
+import { PageTitle } from './title'
 
 export const cx = (...parts: (string | false | null | undefined)[]) => parts.filter(Boolean).join(' ')
 
@@ -342,9 +343,11 @@ export function Empty({ icon, title, children, action }: { icon?: ReactNode; tit
   )
 }
 
-export function PageHeader({ title, subtitle, actions }: { title: string; subtitle?: ReactNode; actions?: ReactNode }) {
+/** The heading of a page. It names the browser tab too; `tab` gives the tab a different name. */
+export function PageHeader({ title, subtitle, actions, tab }: { title: string; subtitle?: ReactNode; actions?: ReactNode; tab?: string }) {
   return (
     <header className="mb-6 flex flex-wrap items-end justify-between gap-4">
+      <PageTitle title={tab ?? title} />
       <div className="min-w-0">
         <h1 className="text-2xl font-semibold tracking-tight">{title}</h1>
         {subtitle && <p className="mt-1 text-sm text-muted">{subtitle}</p>}

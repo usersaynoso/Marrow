@@ -10,6 +10,9 @@ test('every page opens in glass mode without errors', async ({ page }) => {
     await page.goto(path)
     await expect(page.getByRole('heading', { level: 1, name: heading }), path).toBeVisible()
     await expect(page.getByText('Page not found'), path).toHaveCount(0)
+    // The browser tab says which page this is.
+    const name = path === '/' ? 'Home' : path.startsWith('/settings/') ? `${heading} - Settings` : heading
+    await expect(page, path).toHaveTitle(`${name} - Marrow`)
   }
   // No metadata key is set in a fresh install: those refusals are expected.
   expect(problems.filter((p) => !p.includes('412'))).toEqual([])
@@ -38,6 +41,7 @@ test('the main flows of a fresh install', async ({ page }) => {
   // An unknown address says so.
   await page.goto('/no-such-page')
   await expect(page.getByText('Page not found')).toBeVisible()
+  await expect(page).toHaveTitle('Page not found - Marrow')
 })
 
 test('a settings section opens at its top, with the list still in view', async ({ page }) => {
@@ -97,4 +101,52 @@ test('the side menu has a search box that lists results underneath', async ({ pa
 
   // Things that can be clicked show a pointer.
   expect(await page.getByRole('button', { name: 'Sign out' }).evaluate((el) => getComputedStyle(el).cursor)).toBe('pointer')
+})
+
+test('deleting a file offers to block its release, ticked to begin with', async ({ page }) => {
+  const film = (monitored: boolean, grabbed: boolean) => ({
+    item: { id: 1, media_type: 'movie', tmdb_id: 1, title: 'A Film', year: 2026, poster_url: '', backdrop_url: '', overview: '', status: 'available', monitored, preset_id: null, runtime_seconds: 6000, release_date: '2026-01-01', series_status: '', genres: [], aliases: [] },
+    seasons: [],
+    files: [{ id: 7, episode_id: null, storage_key: 'Films/A Film (2026)/A Film.mkv', size_bytes: 1e9, container: 'mkv', codec: '', audio_codec: '', resolution: 1080, source: 'webrip', release_group: '', release_title: 'A.Film.2026.1080p', duration_seconds: 0, grabbed }],
+    history: [],
+  })
+  let detail = film(true, true)
+  const deleted: string[] = []
+  await page.route('**/api/v1/library/1', (r) => r.fulfill({ json: detail }))
+  await page.route('**/api/v1/library/1/links', (r) => r.fulfill({ json: [] }))
+  await page.route('**/api/v1/files/7/subtitles', (r) => r.fulfill({ json: [] }))
+  await page.route('**/api/v1/files/7?*', (r) => {
+    deleted.push(new URL(r.request().url()).search)
+    return r.fulfill({ status: 204 })
+  })
+  const open = async () => {
+    await page.goto('/library/1')
+    await page.getByRole('button', { name: 'File, subtitles and download' }).click()
+    await page.getByRole('dialog').getByRole('button', { name: 'Delete' }).click()
+  }
+  const confirm = () => page.getByRole('dialog').getByRole('button', { name: 'Delete' }).click()
+
+  await open()
+  await expect(page).toHaveTitle('A Film - Marrow')
+  await expect(page.getByLabel('Never grab this release again, and look for another')).toBeChecked()
+  await confirm()
+  await expect(page.getByText('Deleted, and the release is blocked')).toBeVisible()
+
+  // Unticked, it is an ordinary delete.
+  await open()
+  await page.getByLabel('Never grab this release again, and look for another').uncheck()
+  await confirm()
+  await expect(page.getByText('Moved to the trash')).toBeVisible()
+  expect(deleted).toEqual(['?blocklist=true', '?blocklist=false'])
+
+  // Not monitored: nothing is looked for, so the box does not promise it.
+  detail = film(false, true)
+  await open()
+  await expect(page.getByLabel('Never grab this release again', { exact: true })).toBeChecked()
+
+  // A file Marrow did not download has no release to block.
+  detail = film(true, false)
+  await open()
+  await expect(page.getByText('Send this file to the trash?')).toBeVisible()
+  await expect(page.getByRole('checkbox')).toHaveCount(0)
 })

@@ -14,6 +14,7 @@ import { api, errorMessage } from '@/lib/api'
 import { fmtBytes } from '@/lib/format'
 import { languageName, type SubtitleTrack } from '@/lib/types'
 import { Button, ErrorNote, Field, Note, Panel, Select, Spinner } from '@/ui/kit'
+import { PageTitle } from '@/ui/title'
 
 type Track = { index: number; codec: string; mime: string; language: string; title: string; channels: number; default: boolean }
 type Playback = {
@@ -180,6 +181,7 @@ export function Player() {
   const waiting = p.metered && !agreed && !handoff
   return (
     <div className="mx-auto flex max-w-6xl flex-col gap-4">
+      <PageTitle title={heading} />
       <div className="flex items-center gap-3">
         <Link to={`/library/${p.media_item_id}`} className="grid size-9 shrink-0 place-items-center rounded-full border border-line text-muted hover:text-ink" aria-label="Back to the title">
           <ArrowLeft className="size-4" />

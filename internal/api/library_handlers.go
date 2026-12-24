@@ -188,9 +188,14 @@ func (s *Server) getLibraryItem(w http.ResponseWriter, r *http.Request) error {
 		return errNotFound
 	}
 	presentItem(item)
-	files, err := s.DB.Rows(ctx, `SELECT id, episode_id, storage_backend_id, storage_key, size_bytes, container, codec, audio_codec, audio_languages, resolution, source, quality_tier, release_group, release_title, duration_seconds, created_at FROM media_files WHERE media_item_id = ? AND trashed_at IS NULL ORDER BY storage_key`, id)
+	files, err := s.DB.Rows(ctx, `SELECT id, episode_id, storage_backend_id, storage_key, size_bytes, container, codec, audio_codec, audio_languages, resolution, source, quality_tier, release_group, release_title, duration_seconds, created_at,
+		EXISTS (SELECT 1 FROM grab_history h WHERE h.media_item_id = media_files.media_item_id AND h.release_title = media_files.release_title AND h.event = 'grabbed') AS grabbed
+		FROM media_files WHERE media_item_id = ? AND trashed_at IS NULL ORDER BY storage_key`, id)
 	if err != nil {
 		return err
+	}
+	for _, f := range files {
+		f["grabbed"] = f["grabbed"] == int64(1) // Marrow downloaded it, so its release can be blocked
 	}
 	out := map[string]any{"item": item, "files": files, "seasons": []any{}}
 	if item["media_type"] == "tv" {

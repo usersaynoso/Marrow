@@ -318,6 +318,46 @@ func (e *Engine) Blocklist(ctx context.Context, itemID int64, title, guid string
 	_, _ = e.DB.ExecContext(ctx, `INSERT INTO blocklist (media_item_id, release_title, guid, indexer_id, reason, created_at) VALUES (?, ?, ?, ?, ?, ?)`, item, title, guid, indexerID, reason, db.Now())
 }
 
+// FileRelease names the release a library file was downloaded from.
+type FileRelease struct {
+	ItemID    int64
+	Title     string
+	GUID      string
+	IndexerID int64
+	Monitored bool // the film, or the series and the episode, is monitored
+}
+
+// ReleaseOfFile looks up the release behind a library file. It reports false
+// for a file Marrow did not download itself. Read it before the file is
+// trashed: the file's row goes with it.
+func (e *Engine) ReleaseOfFile(ctx context.Context, fileID int64) (FileRelease, bool) {
+	var r FileRelease
+	err := e.DB.QueryRowContext(ctx, `SELECT f.media_item_id, h.release_title, h.guid, COALESCE(h.indexer_id, 0), m.monitored = 1 AND COALESCE(ep.monitored, 1) = 1
+		FROM media_files f
+		JOIN media_items m ON m.id = f.media_item_id
+		LEFT JOIN episodes ep ON ep.id = f.episode_id
+		JOIN grab_history h ON h.media_item_id = f.media_item_id AND h.release_title = f.release_title AND h.event = 'grabbed'
+		WHERE f.id = ? ORDER BY h.id DESC LIMIT 1`, fileID).Scan(&r.ItemID, &r.Title, &r.GUID, &r.IndexerID, &r.Monitored)
+	return r, err == nil
+}
+
+// RejectRelease bars the release behind a file that has just been deleted
+// and, when the title is monitored, looks for another in the background.
+func (e *Engine) RejectRelease(ctx context.Context, r FileRelease) {
+	e.Blocklist(ctx, r.ItemID, r.Title, r.GUID, r.IndexerID, "file deleted and release blocked by hand")
+	e.Hub.Publish(events.TopicQueue, map[string]any{"op": "blocked", "item": r.ItemID})
+	if !r.Monitored {
+		return
+	}
+	go func() {
+		sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Minute)
+		defer cancel()
+		if _, err := e.SearchItem(sctx, r.ItemID, false); err != nil && !errors.Is(err, ErrNoIndexers) {
+			e.Log.Warn("replacement search failed", "item", r.ItemID, "err", err)
+		}
+	}()
+}
+
 // RemoveQueueItem takes a download out of the queue. blocklist also bars
 // the release and searches for another.
 func (e *Engine) RemoveQueueItem(ctx context.Context, id int64, deleteData, blocklist bool) error {

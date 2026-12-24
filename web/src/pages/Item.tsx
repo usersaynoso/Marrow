@@ -8,6 +8,7 @@ import { fmtBytes, fmtDateTime, fmtDuration, fmtIsoDate, pad2 } from '@/lib/form
 import { useMe } from '@/lib/session'
 import { monitorModeNames, orderingNames, type Episode, type ItemDetail, type Season } from '@/lib/types'
 import { Badge, Button, Checkbox, Empty, ErrorNote, Field, IconButton, Panel, Section, Select, Spinner, Toggle, cx } from '@/ui/kit'
+import { PageTitle } from '@/ui/title'
 import { Poster, StatusBadge, useLibraryOptions } from '@/ui/media'
 import { Drawer, Modal } from '@/ui/overlay'
 import { notify } from '@/ui/toast'
@@ -232,7 +233,13 @@ export function Item() {
       </div>
     )
   }
-  if (q.error || !q.data) return <Empty title="Not in the library">{q.error ? errorMessage(q.error) : 'This title may have been removed.'}</Empty>
+  if (q.error || !q.data)
+    return (
+      <>
+        <PageTitle title="Not in the library" />
+        <Empty title="Not in the library">{q.error ? errorMessage(q.error) : 'This title may have been removed.'}</Empty>
+      </>
+    )
   const d = q.data
   const it = d.item
   const tv = it.media_type === 'tv'
@@ -248,6 +255,7 @@ export function Item() {
 
   return (
     <div>
+      <PageTitle title={it.title} />
       <Link to={tv ? '/tv' : '/movies'} className="mb-4 inline-flex items-center gap-1.5 text-[13px] font-medium text-muted hover:text-ink">
         <ArrowLeft className="size-4" /> {tv ? 'Series' : 'Films'}
       </Link>

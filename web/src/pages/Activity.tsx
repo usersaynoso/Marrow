@@ -323,7 +323,7 @@ function Blocklist() {
     return (
       <Panel>
         <Empty icon={<Ban />} title="Nothing is blocked">
-          Releases that fail, stall or turn out to be fakes land here so they are never grabbed twice.
+          Releases that fail, stall or turn out to be fakes land here so they are never grabbed twice, along with any you block when deleting a file.
         </Empty>
       </Panel>
     )

@@ -7,6 +7,7 @@ import { Setup } from './pages/Setup'
 import { routes } from './routes'
 import { Shell } from './shell/Shell'
 import { Button, Empty, Spinner } from './ui/kit'
+import { PageTitle } from './ui/title'
 
 export function App() {
   const { data, isLoading, error, refetch } = useStatus()
@@ -62,7 +63,7 @@ export function App() {
         ))}
         <Route path="/login" element={<Navigate to="/" replace />} />
         <Route path="/setup" element={<Navigate to="/" replace />} />
-        <Route path="*" element={<Empty title="Page not found">That address does not match anything in Marrow.</Empty>} />
+        <Route path="*" element={<><PageTitle title="Page not found" /><Empty title="Page not found">That address does not match anything in Marrow.</Empty></>} />
       </Route>
     </Routes>
   )
