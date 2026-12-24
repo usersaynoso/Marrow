@@ -33,6 +33,7 @@ func (t *Target) loadUsenet(ctx context.Context, st *state, row *Row, cl *Client
 	if gone || !job.Queued {
 		// Out of the queue. It is whole only if it succeeded: a job that
 		// was deleted or failed leaves a file with holes in it.
+		row = t.latest(ctx, row)
 		ok := row.finished()
 		if job != nil {
 			st.client = job.Status

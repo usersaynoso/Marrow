@@ -321,6 +321,61 @@ func TestPlaybackCarriesOnThroughTheImport(t *testing.T) {
 	}
 }
 
+// The row is read before the client is asked. A download that is imported and
+// leaves its client between the two is finished, not cancelled.
+func TestAnImportWhileTheClientIsBeingAsked(t *testing.T) {
+	_, ft := pack(t)
+	_, _, fu := inPlace(t)
+	for protocol, c := range map[string]struct {
+		cl    download.Client
+		leave func()
+	}{
+		"torrent": {ft, func() { ft.set(func() { ft.watch = nil }) }},
+		"usenet":  {fu, func() { fu.set(func() { fu.job = nil }) }},
+	} {
+		r := newRig(t, protocol, c.cl)
+		if st := r.status(); st.Complete {
+			t.Fatalf("%s: %+v", protocol, st)
+		}
+		ask := r.svc.Client
+		r.svc.Client = func(ctx context.Context, id int64) (*Client, error) {
+			r.setRow(func(row *Row) { row.Status = "imported" })
+			c.leave()
+			return ask(ctx, id)
+		}
+		if _, err := r.svc.Status(context.Background(), 5, -1, -1); err != nil {
+			t.Errorf("%s: called cancelled: %v", protocol, err)
+		}
+	}
+}
+
+// Looks at the client are shared for a second. One that was cut short because
+// its reader went away must not be handed to the next.
+func TestAReaderThatLeavesDoesNotSpoilTheAnswerForOthers(t *testing.T) {
+	_, ft := pack(t)
+	r := newRig(t, "torrent", ft)
+	r.svc.Every = time.Hour
+	row := r.svc.Row
+	r.svc.Row = func(ctx context.Context, id int64) (*Row, error) {
+		if err := ctx.Err(); err != nil {
+			return nil, err // as the database does
+		}
+		return row(ctx, id)
+	}
+	target, err := r.svc.target(context.Background(), 5, -1, -1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	left, leave := context.WithCancel(context.Background())
+	leave()
+	if err := target.refresh(left, false); err == nil {
+		t.Fatal("a reader that has gone was answered")
+	}
+	if err := target.refresh(context.Background(), false); err != nil {
+		t.Errorf("the next reader was told: %v", err)
+	}
+}
+
 func TestATorrentThatFinishedAndLeftTheClientIsWhole(t *testing.T) {
 	// Still downloading when first opened; then Marrow sees it finish and
 	// the torrent is removed. Marrow's record is what makes it whole.

@@ -447,6 +447,11 @@ func (t *Target) refresh(ctx context.Context, force bool) error {
 	t.refreshed = now
 	err := t.load(ctx, &st)
 	t.lastErr = err
+	if ctx.Err() != nil {
+		// Cut short because this caller went away. That is no answer for
+		// the others, so the next one looks for itself.
+		t.refreshed, t.lastErr = time.Time{}, nil
+	}
 	t.mu.Lock()
 	if t.dead {
 		t.mu.Unlock()
@@ -655,6 +660,19 @@ func (t *Target) writtenRanges(st *state, f *os.File) []Range {
 		}
 	}
 	return out
+}
+
+// latest is the row as it is now, for when a client no longer has the
+// download. row was read before the client was asked, and in between the
+// download may have finished, been imported and left the client.
+func (t *Target) latest(ctx context.Context, row *Row) *Row {
+	if row.finished() {
+		return row
+	}
+	if now, err := t.svc.Row(ctx, t.key.id); err == nil && now != nil {
+		return now
+	}
+	return row
 }
 
 // loadFinished serves a download the client has finished, from where the

@@ -19,7 +19,7 @@ func (t *Target) loadTorrent(ctx context.Context, st *state, row *Row, cl *Clien
 	if errors.Is(err, download.ErrGone) {
 		// Gone from the client. Only Marrow's own record can say whether
 		// it finished first: a cancelled torrent is never called whole.
-		if row.finished() {
+		if row = t.latest(ctx, row); row.finished() {
 			return t.loadFinished(ctx, st, row, cl)
 		}
 		t.forget(st)
