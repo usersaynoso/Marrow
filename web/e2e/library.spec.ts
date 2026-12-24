@@ -22,6 +22,11 @@ async function seed(page: Page, type: string, rows: Row[]) {
     }
     return r.fulfill({ json: { item: { ...found, overview: '', backdrop_url: '', aliases: [] }, seasons: [], files: [], history: [] } })
   })
+  // What a title's own page asks for besides the title itself.
+  await page.route(/\/api\/v1\/library\/\d+\/(downloads|neighbours|watched|links)$/, (r) => {
+    const what = r.request().url().split('/').pop()
+    return r.fulfill({ json: what === 'neighbours' ? { previous: null, next: null } : what === 'watched' ? { watched: [], positions: [] } : [] })
+  })
   return patched
 }
 
@@ -298,7 +303,7 @@ test('a very big library: drawn in steps, quick to filter, and changed in batche
   await page.getByRole('button', { name: 'Remove', exact: true }).click()
   await page.getByRole('dialog', { name: 'Remove 4500 films?' }).getByRole('button', { name: 'Remove 4500' }).click()
   await expect(page.getByText('Stopped after 2000 of 4500')).toBeVisible()
-  await expect(page.getByText('The disk is full')).toBeVisible()
+  await expect(page.getByText('The disk is full', { exact: true }).first()).toBeVisible()
   expect(sizes).toEqual([2000, 2000])
   await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click()
 
