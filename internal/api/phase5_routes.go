@@ -270,7 +270,10 @@ func (s *Server) calendar(ctx context.Context, from, to string, monitoredOnly bo
 	if monitoredOnly {
 		mon = " AND m.monitored = 1"
 	}
-	rows, err := s.DB.QueryContext(ctx, `SELECT e.air_date, m.id, m.title, m.poster_url, e.season_number, e.episode_number, e.title, e.status, e.monitored
+	// An episode's own status never says "downloading": the queue does.
+	rows, err := s.DB.QueryContext(ctx, `SELECT e.air_date, m.id, m.title, m.poster_url, e.season_number, e.episode_number, e.title,
+			CASE WHEN e.status = 'wanted' AND EXISTS (SELECT 1 FROM queue_items q, json_each(q.episode_ids) j WHERE q.media_item_id = m.id AND j.value = e.id
+				AND q.status IN ('queued','downloading','completed','importing','stalled')) THEN 'downloading' ELSE e.status END, e.monitored
 		FROM episodes e JOIN media_items m ON m.id = e.media_item_id
 		WHERE e.air_date >= ? AND e.air_date <= ? AND e.season_number > 0`+mon+strings.ReplaceAll(mon, "m.monitored", "e.monitored")+`
 		ORDER BY e.air_date, m.sort_title, e.season_number, e.episode_number`, from, to)
@@ -465,75 +468,7 @@ func (s *Server) calendarRoutes() {
 	})
 }
 
-// ------------------------------------------------------------------- wanted
-
-func (s *Server) wantedRoutes() {
-	s.handle("GET /api/v1/wanted", auth.RoleEditor, func(w http.ResponseWriter, r *http.Request) error {
-		ctx := r.Context()
-		today := time.Now().Format("2006-01-02")
-		kind := r.URL.Query().Get("kind")
-		limit := min(max(queryInt(r, "limit", 200), 1), 1000)
-		var rows []map[string]any
-		var err error
-		if kind == "cutoff" {
-			// Files below the quality their preset is still trying to reach.
-			rows, err = s.DB.Rows(ctx, `SELECT m.id AS item_id, m.media_type, m.title, m.year, m.poster_url, m.last_search_at, p.name AS preset_name,
-					e.id AS episode_id, e.season_number, e.episode_number, e.title AS episode_title, COALESCE(e.air_date, m.release_date) AS date,
-					f.resolution, f.source, f.quality_tier, p.upgrade_cutoff_tier AS cutoff_tier, f.size_bytes
-				FROM media_files f JOIN media_items m ON m.id = f.media_item_id JOIN presets p ON p.id = m.preset_id
-				LEFT JOIN episodes e ON e.id = f.episode_id
-				WHERE f.trashed_at IS NULL AND m.monitored = 1 AND p.upgrade_enabled = 1 AND f.quality_tier >= 0 AND f.quality_tier < p.upgrade_cutoff_tier
-					AND (e.id IS NULL OR e.monitored = 1)
-				ORDER BY m.sort_title, e.season_number, e.episode_number LIMIT ?`, limit)
-		} else {
-			kind = "missing"
-			rows, err = s.DB.Rows(ctx, `SELECT * FROM (
-					SELECT m.id AS item_id, m.media_type, m.title, m.year, m.poster_url, m.last_search_at, NULL AS episode_id, NULL AS season_number, NULL AS episode_number,
-						'' AS episode_title, m.release_date AS date, m.sort_title AS sort_title
-					FROM media_items m WHERE m.media_type = 'movie' AND m.monitored = 1 AND m.status = 'wanted'
-					UNION ALL
-					SELECT m.id, m.media_type, m.title, m.year, m.poster_url, COALESCE(e.last_search_at, m.last_search_at), e.id, e.season_number, e.episode_number,
-						e.title, e.air_date, m.sort_title
-					FROM episodes e JOIN media_items m ON m.id = e.media_item_id
-					WHERE m.monitored = 1 AND e.monitored = 1 AND e.status = 'wanted' AND e.air_date != '' AND e.air_date <= ?
-				) ORDER BY date DESC, sort_title, season_number, episode_number LIMIT ?`, today, limit)
-		}
-		if err != nil {
-			return err
-		}
-		var missing, cutoff int
-		_ = s.DB.QueryRowContext(ctx, `SELECT (SELECT COUNT(*) FROM media_items WHERE media_type = 'movie' AND monitored = 1 AND status = 'wanted') +
-			(SELECT COUNT(*) FROM episodes e JOIN media_items m ON m.id = e.media_item_id WHERE m.monitored = 1 AND e.monitored = 1 AND e.status = 'wanted' AND e.air_date != '' AND e.air_date <= ?)`, today).Scan(&missing)
-		_ = s.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM media_files f JOIN media_items m ON m.id = f.media_item_id JOIN presets p ON p.id = m.preset_id LEFT JOIN episodes e ON e.id = f.episode_id
-			WHERE f.trashed_at IS NULL AND m.monitored = 1 AND p.upgrade_enabled = 1 AND f.quality_tier >= 0 AND f.quality_tier < p.upgrade_cutoff_tier AND (e.id IS NULL OR e.monitored = 1)`).Scan(&cutoff)
-		if rows == nil {
-			rows = []map[string]any{}
-		}
-		return ok(w, map[string]any{"kind": kind, "rows": rows, "missing": missing, "cutoff": cutoff})
-	})
-
-	// Search a set of titles in the background, one at a time.
-	s.handle("POST /api/v1/wanted/search", auth.RoleEditor, func(w http.ResponseWriter, r *http.Request) error {
-		var in struct {
-			ItemIDs  []int64 `json:"item_ids"`
-			Upgrades bool    `json:"upgrades"`
-		}
-		if err := decode(r, &in); err != nil {
-			return err
-		}
-		ids := uniqueIDs(in.ItemIDs)
-		if len(ids) == 0 {
-			return badRequest("choose at least one title")
-		}
-		if len(ids) > 500 {
-			return badRequest("search 500 titles at most in one go")
-		}
-		s.audit(r, "wanted.search", "", map[string]any{"titles": len(ids), "upgrades": in.Upgrades})
-		s.searchInBackground(ids, in.Upgrades)
-		writeJSON(w, http.StatusAccepted, map[string]any{"started": len(ids)})
-		return nil
-	})
-}
+// ------------------------------------------------------- background searches
 
 func uniqueIDs(in []int64) []int64 {
 	seen := map[int64]bool{}

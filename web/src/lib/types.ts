@@ -121,6 +121,8 @@ export type Discovered = {
   rating: number
   library_id: number | null
   library_status: ItemStatus | null
+  library_monitored: boolean | null
+  library_ended: boolean | null
   request_status: string | null
   excluded: boolean
 }

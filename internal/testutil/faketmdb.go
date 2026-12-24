@@ -115,6 +115,17 @@ func NewFakeTMDB(t *testing.T) *FakeTMDB {
 			}
 		case p == "/list/42":
 			send(w, map[string]any{"items": []any{asResult(movie, "movie"), asResult(futureFilm, "movie")}, "total_pages": 1})
+		case p == "/genre/movie/list":
+			send(w, map[string]any{"genres": []map[string]any{{"id": 878, "name": "Science Fiction"}, {"id": 28, "name": "Action"}}})
+		case p == "/movie/top_rated":
+			// Two pages, one film on each.
+			if r.URL.Query().Get("page") == "2" {
+				send(w, map[string]any{"results": []any{futureFilm}, "page": 2, "total_pages": 2})
+				return
+			}
+			send(w, map[string]any{"results": []any{movie}, "page": 1, "total_pages": 2})
+		case p == "/discover/movie" && r.URL.Query().Get("with_genres") == "28":
+			send(w, map[string]any{"results": []any{movie}, "page": 1, "total_pages": 9999})
 		case strings.HasPrefix(p, "/trending/"), strings.HasSuffix(p, "/popular"), strings.HasSuffix(p, "/upcoming"):
 			send(w, map[string]any{"results": []any{movie}})
 		default:

@@ -26,6 +26,7 @@ func (s *Server) metadataRoutes() {
 	})
 	s.handle("GET /api/v1/metadata/search", auth.RoleRequester, s.searchMetadata)
 	s.handle("GET /api/v1/metadata/browse", auth.RoleRequester, s.browseMetadata)
+	s.handle("GET /api/v1/metadata/genres", auth.RoleRequester, s.metadataGenres)
 	s.handle("GET /api/v1/metadata/{type}/{id}", auth.RoleRequester, s.getMetadata)
 	s.handle("GET /api/v1/img/tmdb/{size}/{file}", auth.RoleViewer, s.getImage)
 }
@@ -87,12 +88,14 @@ func (s *Server) annotate(r *http.Request, sums []metadata.Summary) []map[string
 		row := map[string]any{
 			"media_type": m.MediaType, "tmdb_id": m.TMDBID, "title": m.Title, "original_title": m.OriginalTitle, "year": m.Year,
 			"overview": m.Overview, "poster_url": m.PosterURL, "backdrop_url": m.BackdropURL, "release_date": m.ReleaseDate, "rating": m.Rating,
-			"library_id": nil, "library_status": nil, "request_status": nil, "excluded": false,
+			"library_id": nil, "library_status": nil, "library_monitored": nil, "library_ended": nil, "request_status": nil, "excluded": false,
 		}
 		var id int64
 		var status string
-		if s.DB.QueryRowContext(ctx, `SELECT id, status FROM media_items WHERE media_type = ? AND tmdb_id = ?`, m.MediaType, m.TMDBID).Scan(&id, &status) == nil {
+		var monitored, ended bool
+		if s.DB.QueryRowContext(ctx, `SELECT id, status, monitored, COALESCE(series_status, '') = 'ended' FROM media_items WHERE media_type = ? AND tmdb_id = ?`, m.MediaType, m.TMDBID).Scan(&id, &status, &monitored, &ended) == nil {
 			row["library_id"], row["library_status"] = id, status
+			row["library_monitored"], row["library_ended"] = monitored, ended
 		}
 		var rs string
 		if p != nil && s.DB.QueryRowContext(ctx, `SELECT status FROM media_requests WHERE media_type = ? AND tmdb_id = ? AND (user_id = ? OR status IN ('pending','approved')) ORDER BY id DESC LIMIT 1`, m.MediaType, m.TMDBID, p.UserID).Scan(&rs) == nil {
@@ -107,15 +110,6 @@ func (s *Server) annotate(r *http.Request, sums []metadata.Summary) []map[string
 func (s *Server) searchMetadata(w http.ResponseWriter, r *http.Request) error {
 	q := r.URL.Query()
 	sums, err := s.Meta.Search(r.Context(), q.Get("type"), q.Get("q"), queryInt(r, "year", 0))
-	if err != nil {
-		return metaErr(err)
-	}
-	return ok(w, s.annotate(r, sums))
-}
-
-func (s *Server) browseMetadata(w http.ResponseWriter, r *http.Request) error {
-	q := r.URL.Query()
-	sums, err := s.Meta.Browse(r.Context(), q.Get("type"), q.Get("list"))
 	if err != nil {
 		return metaErr(err)
 	}
