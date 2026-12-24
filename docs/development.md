@@ -51,7 +51,7 @@ cd web && npx playwright install chromium
 make e2e
 ```
 
-They start `bin/marrow` on port 7399 with a throwaway data folder, so they never touch your own.
+They start `bin/marrow` on port 7399 with a throwaway data folder, so they never touch your own. Set `MARROW_E2E_PORT` to use another port. The player tests make their own small films with `ffmpeg`, and are skipped if it is not installed.
 
 ## The eight CI gates
 

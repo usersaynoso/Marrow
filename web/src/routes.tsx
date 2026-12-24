@@ -3,6 +3,7 @@ import { lazy, Suspense, type ReactNode } from 'react'
 
 import './features/search'
 import './features/files'
+import './features/watched'
 
 import type { Role } from './lib/api'
 import { Activity } from './pages/Activity'

@@ -2,7 +2,7 @@ import { defineConfig, devices } from '@playwright/test'
 
 // End-to-end tests run against the real binary (../bin/marrow) with a
 // throwaway data folder. Build it first: `make all`.
-const port = 7399
+const port = Number(process.env.MARROW_E2E_PORT) || 7399
 const baseURL = `http://127.0.0.1:${port}`
 export const adminState = 'e2e/.auth/admin.json'
 
@@ -25,6 +25,7 @@ export default defineConfig({
   projects: [
     { name: 'setup', testMatch: /setup\.spec\.ts/, use: { ...devices['Desktop Chrome'], launchOptions: { args: webgl } } },
     { name: 'glass', testMatch: /(glass|pages)\.spec\.ts/, dependencies: ['setup'], use: { ...devices['Desktop Chrome'], launchOptions: { args: webgl }, storageState: adminState } },
+    { name: 'player', testMatch: /player\.spec\.ts/, dependencies: ['setup'], use: { ...devices['Desktop Chrome'], launchOptions: { args: noWebgl }, storageState: adminState } },
     { name: 'no-webgl', testMatch: /fallback\.spec\.ts/, dependencies: ['setup'], use: { ...devices['Desktop Chrome'], launchOptions: { args: noWebgl } } },
   ],
 })

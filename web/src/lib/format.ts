@@ -45,6 +45,13 @@ export function fmtDuration(seconds: number | null | undefined): string {
   return h > 0 ? `${h}h ${m}m` : `${m}m`
 }
 
+/** A place in a film: "41:12", or "1:02:09" past the hour. */
+export function fmtClock(seconds: number): string {
+  const s = Math.max(0, Math.floor(seconds))
+  const h = Math.floor(s / 3600)
+  return `${h > 0 ? `${h}:` : ''}${h > 0 ? pad2(Math.floor(s / 60) % 60) : Math.floor(s / 60)}:${pad2(s % 60)}`
+}
+
 export function fmtAgo(unix: number | null | undefined): string {
   if (!unix) return 'never'
   const s = Math.max(0, Date.now() / 1000 - unix)

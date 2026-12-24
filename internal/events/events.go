@@ -18,6 +18,7 @@ const (
 	TopicTunnel       = "tunnel"
 	TopicNotification = "notify" // Data is a Notification
 	TopicTask         = "task"
+	TopicWatched      = "watched" // Data is Private
 )
 
 // Event is one message on the hub.
@@ -27,6 +28,9 @@ type Event struct {
 	Time  int64  `json:"time"`
 	Data  any    `json:"data"`
 }
+
+// Private is event data meant for one person. It is sent to nobody else.
+type Private interface{ ForUser() int64 }
 
 // Notification is the payload for TopicNotification. Kind is one of
 // grab, upgrade, failure, tunnel_down, import, request, health.
