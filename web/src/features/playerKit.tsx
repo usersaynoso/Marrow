@@ -8,6 +8,7 @@ import { Gauge, Keyboard, Maximize, Minimize, PictureInPicture2, SkipBack, SkipF
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 
 import { api, errorMessage } from '@/lib/api'
+import { useShortcutsEnabled } from '@/lib/shortcuts'
 import { languageName, type SubtitleTrack } from '@/lib/types'
 import { Button, IconButton, Select } from '@/ui/kit'
 import { Modal } from '@/ui/overlay'
@@ -344,11 +345,13 @@ const shortcuts: [string, string][] = [
 // well would play and pause in one press.
 const browserKeys = new Set([' ', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'])
 
+/** They do nothing when single-key shortcuts are switched off. The browser's own, on the video itself, still work. */
 export function usePlayerKeys(video: VideoEl, keys: PlayerKeys) {
+  const enabled = useShortcutsEnabled()
   const now = useRef(keys)
   now.current = keys
   useEffect(() => {
-    if (!video) return
+    if (!video || !enabled) return
     const onKey = (e: KeyboardEvent) => {
       if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey) return
       if (document.querySelector('[role=dialog]')) return
@@ -404,7 +407,7 @@ export function usePlayerKeys(video: VideoEl, keys: PlayerKeys) {
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [video])
+  }, [video, enabled])
 }
 
 export function ShortcutsDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
@@ -454,6 +457,7 @@ function PipButton({ video }: { video: VideoEl }) {
 
 /** The row under the picture. `children` go before the speed chooser. */
 export function PlayerBar({ video, speed, setSpeed, full, onFull, onHelp, previous, next, children }: { video: VideoEl; speed: number; setSpeed: (n: number) => void; full: boolean; onFull: () => void; onHelp: () => void; previous?: () => void; next?: () => void; children?: ReactNode }) {
+  const shortcuts = useShortcutsEnabled()
   return (
     <div className="flex flex-wrap items-center gap-2">
       {previous && (
@@ -480,9 +484,11 @@ export function PlayerBar({ video, speed, setSpeed, full, onFull, onHelp, previo
         </Select>
       </label>
       <PipButton video={video} />
-      <IconButton label="Keyboard shortcuts" className="max-sm:hidden" onClick={onHelp}>
-        <Keyboard />
-      </IconButton>
+      {shortcuts && (
+        <IconButton label="Keyboard shortcuts" className="max-sm:hidden" onClick={onHelp}>
+          <Keyboard />
+        </IconButton>
+      )}
       <IconButton label={full ? 'Leave full screen' : 'Full screen'} onClick={onFull}>
         {full ? <Minimize /> : <Maximize />}
       </IconButton>

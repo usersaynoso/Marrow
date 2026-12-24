@@ -41,6 +41,24 @@ func (s *Server) positionIn(r *http.Request, itemID, fileID int64) (any, error) 
 	return nil, nil
 }
 
+type played struct {
+	EpisodeID int64   `json:"episode_id"`
+	Position  float64 `json:"position"`
+	Duration  float64 `json:"duration"`
+	Ended     bool    `json:"ended"`
+}
+
+func playedTo(r *http.Request) (in played, err error) {
+	if err := decode(r, &in); err != nil {
+		return in, err
+	}
+	const most = 1e6 // eleven days
+	if in.Position < 0 || in.Duration < 0 || math.Max(in.Position, in.Duration) > most {
+		return in, badRequest("that is not a place in a film")
+	}
+	return in, nil
+}
+
 // watchedRoutes keep what each person has watched and how far they have got.
 // Every one of them reads and writes only the caller's own.
 func (s *Server) watchedRoutes() {
@@ -127,23 +145,31 @@ func (s *Server) watchedRoutes() {
 		}
 		return noContent(w)
 	})
+	// The same report for a download being watched before it is in the
+	// library. A series needs the episode.
+	s.handle("PUT /api/v1/library/{id}/position", auth.RoleViewer, func(w http.ResponseWriter, r *http.Request) error {
+		id, err := pathID(r, "id")
+		if err != nil {
+			return err
+		}
+		in, err := playedTo(r)
+		if err != nil {
+			return err
+		}
+		if err := s.Watched.SaveItemPosition(r.Context(), principalOf(r).UserID, watched.Ref{ItemID: id, EpisodeID: in.EpisodeID}, in.Position, in.Duration, in.Ended); err != nil {
+			return watchedErr(err)
+		}
+		return noContent(w)
+	})
 	// The player reports how far it has got, every few seconds and on leaving.
 	s.handle("PUT /api/v1/files/{id}/position", auth.RoleViewer, func(w http.ResponseWriter, r *http.Request) error {
 		id, err := pathID(r, "id")
 		if err != nil {
 			return err
 		}
-		var in struct {
-			Position float64 `json:"position"`
-			Duration float64 `json:"duration"`
-			Ended    bool    `json:"ended"`
-		}
-		if err := decode(r, &in); err != nil {
+		in, err := playedTo(r)
+		if err != nil {
 			return err
-		}
-		const most = 1e6 // eleven days
-		if in.Position < 0 || in.Duration < 0 || math.Max(in.Position, in.Duration) > most {
-			return badRequest("that is not a place in a film")
 		}
 		if err := s.Watched.SavePosition(r.Context(), principalOf(r).UserID, id, in.Position, in.Duration, in.Ended); err != nil {
 			return watchedErr(err)

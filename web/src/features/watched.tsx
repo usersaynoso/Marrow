@@ -22,7 +22,7 @@ type WatchedState = {
 
 /** What the signed-in person has watched and begun in one title. */
 export function useWatched(itemID: number) {
-  return useQuery({ queryKey: ['watched', itemID], queryFn: () => api.get<WatchedState>(`/library/${itemID}/watched`) })
+  return useQuery({ queryKey: ['watched', itemID], queryFn: () => api.get<WatchedState>(`/library/${itemID}/watched`), enabled: itemID > 0 })
 }
 
 /** The state of one episode, or of a film with episode null. */
@@ -54,13 +54,18 @@ export function useMarkWatched(itemID: number) {
  * so the last place is kept when a tab is closed. A lost report does not
  * matter: another follows.
  */
-export const savePosition = (fileID: number, position: number, duration: number, ended = false) =>
-  fetch(`/api/v1/files/${fileID}/position`, {
+export const savePosition = (fileID: number, position: number, duration: number, ended = false) => report(`/files/${fileID}/position`, { position, duration, ended })
+
+/** The same for a film or episode that is still downloading, so has no file yet. */
+export const saveItemPosition = (itemID: number, episode: number | null, position: number, duration: number, ended = false) => report(`/library/${itemID}/position`, { ...(episode ? { episode_id: episode } : {}), position, duration, ended })
+
+const report = (path: string, body: object) =>
+  fetch(`/api/v1${path}`, {
     method: 'PUT',
     credentials: 'same-origin',
     keepalive: true,
     headers: { 'X-Requested-With': 'marrow', 'Content-Type': 'application/json' },
-    body: JSON.stringify({ position, duration, ended }),
+    body: JSON.stringify(body),
   }).then(
     () => undefined,
     () => undefined,

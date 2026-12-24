@@ -14,6 +14,7 @@ import (
 	"io"
 	"os"
 	"runtime"
+	"slices"
 	"sync"
 	"time"
 
@@ -43,6 +44,8 @@ type Row struct {
 	Paused       bool
 	// The row's episode when it covers exactly one, otherwise -1 and -1.
 	Season, Episode int
+	// Pack is set when the row covers more than one episode.
+	Pack bool
 }
 
 // finished reports whether Marrow has seen the client call the download
@@ -93,6 +96,7 @@ type Service struct {
 
 	mu      sync.Mutex
 	targets map[key]*Target
+	chosen  map[key]string // files chosen by hand, by name
 	stop    chan struct{}
 }
 
@@ -214,6 +218,36 @@ func (s *Service) target(ctx context.Context, id int64, season, episode int) (*T
 	return t, nil
 }
 
+// Choose settles which file of a download an episode is, when Marrow could
+// not tell. name is one of the names in Status.Files.
+func (s *Service) Choose(ctx context.Context, id int64, season, episode int, name string) error {
+	st, err := s.Status(ctx, id, season, episode)
+	if err != nil {
+		return err
+	}
+	if !slices.Contains(st.Files, name) {
+		return errf(400, "There is no such file to choose in this download.")
+	}
+	t, err := s.target(ctx, id, season, episode)
+	if err != nil {
+		return err
+	}
+	s.mu.Lock()
+	if s.chosen == nil {
+		s.chosen = map[key]string{}
+	}
+	s.chosen[t.key] = name
+	s.mu.Unlock()
+	s.drop(t) // look again, with the answer
+	return nil
+}
+
+func (s *Service) chosenFile(k key) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.chosen[k]
+}
+
 func errGone() *Error { return errf(404, "That download is no longer in the queue.") }
 
 // use runs fn on the target, retrying once if the sweeper closed it in the
@@ -293,6 +327,10 @@ type state struct {
 	client     string // the download client's own state
 	reason     string
 	streamable bool
+	pack       bool     // the download covers several episodes
+	unsure     bool     // which file is the episode asked for cannot be told
+	byHand     bool     // it was chosen by hand
+	files      []string // the names to choose from, when either is so
 
 	fileIndex int // torrent: which file, or -1
 
@@ -432,6 +470,10 @@ func (t *Target) load(ctx context.Context, st *state) error {
 		return errGone()
 	}
 	st.reason, st.streamable = "", true
+	st.pack, st.unsure = row.Pack, false
+	if !st.byHand {
+		st.files = nil
+	}
 	st.tailFirst = row.Protocol == "torrent"
 	if row.Status == "imported" && !st.open {
 		return t.loadLibrary(ctx, st, row)
@@ -626,7 +668,7 @@ func (t *Target) loadFinished(ctx context.Context, st *state, row *Row, cl *Clie
 		return nil
 	}
 	if row.OutputPath != "" {
-		if p, name := findFinished(row.OutputPath, t.key.season, t.key.episode); p != "" {
+		if p, name := t.findFinished(st, row.OutputPath); p != "" {
 			st.path, st.name = p, name
 			t.openFile(st)
 			if st.open {
@@ -643,6 +685,9 @@ func (t *Target) loadFinished(ctx context.Context, st *state, row *Row, cl *Clie
 		return t.loadLibrary(ctx, st, row)
 	}
 	st.path = ""
+	if st.unsure {
+		return nil
+	}
 	if row.OutputPath != "" {
 		st.reason = "Marrow cannot see the finished download at " + row.OutputPath + ". It can be watched once it has been imported."
 	} else {
@@ -669,6 +714,7 @@ func (t *Target) loadLibrary(ctx context.Context, st *state, row *Row) error {
 	t.f, t.osf, t.closeF = lf.R, nil, lf.Close
 	t.files.Unlock()
 	st.name, st.size, st.path = lf.Name, lf.Size, ""
+	st.unsure, st.byHand, st.files = false, false, nil // the library knows which episode it is
 	st.open, st.library, st.growing, st.progress, st.client = true, true, false, 1, "imported"
 	whole(st)
 	return nil
@@ -794,7 +840,7 @@ func (t *Target) prepare(ctx context.Context) error {
 		return errGone()
 	}
 	st := t.snapshot()
-	if st.complete || row.finished() || row.ClientID == 0 {
+	if st.complete || row.finished() || row.ClientID == 0 || row.ClientItemID == "" {
 		return nil
 	}
 	cl, err := t.svc.Client(ctx, row.ClientID)

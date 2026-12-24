@@ -28,6 +28,14 @@ type Status struct {
 	State      string     `json:"state"`    // the download client's own word for it
 	Reason     string     `json:"reason"`   // why it cannot be watched yet, or empty
 	Ranges     [][2]int64 `json:"ranges"`   // [start, end) pairs, at most 64, only while growing
+	// Unsure: the download has no file that is plainly the episode asked
+	// for. Files names what there is to choose from (see Service.Choose), and
+	// is also given once one has been chosen.
+	Unsure bool     `json:"unsure,omitempty"`
+	Files  []string `json:"files,omitempty"`
+	// IndexLast is for Marrow's own player: an MP4 whose index follows its
+	// media has to be read from both ends.
+	IndexLast bool `json:"-"`
 }
 
 func (st state) status() Status {
@@ -55,6 +63,9 @@ func (st state) status() Status {
 		State:      st.client,
 		Reason:     reason,
 		Ranges:     [][2]int64{},
+		Unsure:     st.unsure,
+		Files:      st.files,
+		IndexLast:  st.moovAt >= 0,
 	}
 	if st.growing {
 		for _, r := range st.ranges[:min(len(st.ranges), maxRanges)] {

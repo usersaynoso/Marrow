@@ -34,7 +34,7 @@ import { Button, ErrorNote, Field, Note, Panel, Select, Spinner, cx } from '@/ui
 import { PageTitle } from '@/ui/title'
 
 type Track = { index: number; codec: string; mime: string; language: string; title: string; channels: number; default: boolean }
-type Playback = {
+export type Playback = {
   file_id: number
   media_item_id: number
   title: string
@@ -66,20 +66,20 @@ type Info = {
   /** Where this person stopped last time, in seconds. */
   position: number | null
 }
-type Mode = 'direct' | 'remux' | 'handoff'
+export type Mode = 'direct' | 'remux' | 'handoff'
 
 const probe = typeof document === 'undefined' ? null : document.createElement('video')
 const plays = (type: string) => !!probe && probe.canPlayType(type) !== ''
 const mseTakes = (type: string) => typeof MediaSource !== 'undefined' && MediaSource.isTypeSupported(type)
-const nativeHLS = () => plays('application/vnd.apple.mpegurl')
+export const nativeHLS = () => plays('application/vnd.apple.mpegurl')
 
 const channelNames: Record<number, string> = { 1: 'mono', 2: 'stereo', 6: '5.1', 8: '7.1' }
-const trackLabel = (t: Track) => [languageName(t.language || 'und'), t.codec.toUpperCase(), channelNames[t.channels] ?? (t.channels ? `${t.channels} ch` : ''), t.title].filter(Boolean).join(' · ')
+export const trackLabel = (t: Track) => [languageName(t.language || 'und'), t.codec.toUpperCase(), channelNames[t.channels] ?? (t.channels ? `${t.channels} ch` : ''), t.title].filter(Boolean).join(' · ')
 
 const episodeName = (e: { season_number: number; episode_number: number; title: string }) => `S${pad2(e.season_number)}E${pad2(e.episode_number)}${e.title ? ` ${e.title}` : ''}`
 
 /** Decides how a file can be played in this browser, and why not when it cannot. */
-function plan(p: Playback, audio: number): { mode: Mode; why?: string } {
+export function plan(p: Playback, audio: number): { mode: Mode; why?: string } {
   const track = p.audio.find((t) => t.index === audio)
   const first = p.audio.find((t) => t.default) ?? p.audio[0]
   if (!p.probed) {
@@ -111,17 +111,20 @@ function rememberedAudio(p: Playback): number {
 }
 
 /** Where the video is now, in seconds of the file. It outlives the <video> element, which is replaced when the way of playing changes. */
-type Place = { file: number; at: number }
+export type Place = { file: number; at: number }
 
 /**
  * Tells the server how far this has been played: every ten seconds, on
  * pausing, and when the page is left. Nothing is sent before it really plays.
  */
-function useSavedPlace(video: HTMLVideoElement | null, file: number, known: number, place: React.RefObject<Place>, onLeft: () => void) {
+export function useSavedPlace(video: HTMLVideoElement | null, file: number, known: number, place: React.RefObject<Place>, onLeft: () => void, send = (at: number, length: number, ended: boolean) => savePosition(file, at, length, ended)) {
+  const latest = useRef(send)
+  latest.current = send
   const left = useRef(onLeft)
   left.current = onLeft
   useEffect(() => {
     if (!video) return
+    const report = latest.current // of this video, even once another has taken over
     let played = false
     let over = false
     let sentAt = Date.now()
@@ -133,7 +136,7 @@ function useSavedPlace(video: HTMLVideoElement | null, file: number, known: numb
       sent = at
       sentAt = Date.now()
       over = ended
-      await savePosition(file, at, length(), ended)
+      await report(at, length(), ended)
     }
     const onPlaying = () => {
       played = true
@@ -394,7 +397,7 @@ const fresh: Choices = { audio: null, failed: null, fallback: false, begun: fals
 
 export function Player() {
   const { id } = useParams()
-  const [params] = useSearchParams()
+  const [params, setParams] = useSearchParams()
   const navigate = useNavigate()
   const { can } = useMe()
   const refreshWatched = useRefreshWatched()
@@ -418,9 +421,14 @@ export function Player() {
   const handoff = decided?.mode === 'handoff' || !!failed
   const links = useServerLinks(p?.media_item_id, handoff)
 
+  const [video, setVideo] = useState<HTMLVideoElement | null>(null)
+
   // Following "Resume" from elsewhere has already answered the question, unless playing costs money.
-  const saved = q.data?.position ?? null
-  const resume = saved !== null && params.get('resume') === '1'
+  // So has ?t=SECONDS, which "Open the library copy" on the watch page gives.
+  const t = params.get('t')
+  const given = t !== null && t !== '' && Number(t) >= 0 && Number.isFinite(Number(t)) ? Number(t) : null
+  const saved = given ?? q.data?.position ?? null
+  const resume = saved !== null && (given !== null || params.get('resume') === '1')
   const place = useRef<Place>({ file: 0, at: 0 })
   if (p && place.current.file !== p.file_id) place.current = { file: p.file_id, at: resume ? saved : 0 }
   const asking = !!p && !handoff && !choices.begun && (p.metered || (saved !== null && !resume))
@@ -429,9 +437,16 @@ export function Player() {
     choose({ begun: true })
   }
 
+  // Once it is playing the place is kept as usual: loading the page again must not go back to ?t=.
+  const placed = !!video && t !== null
+  useEffect(() => {
+    if (!placed) return
+    choose({ begun: true })
+    setParams((now) => (now.delete('t'), now), { replace: true })
+  }, [placed, choose, setParams])
+
   const frame = useRef<HTMLDivElement>(null)
   const seek = useRef<(to: number) => void>(() => {})
-  const [video, setVideo] = useState<HTMLVideoElement | null>(null)
   const [help, setHelp] = useState(false)
   const [details, setDetails] = useState(false)
   const detailsID = useId()

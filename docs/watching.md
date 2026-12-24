@@ -2,7 +2,27 @@
 
 A player can read a film or episode from Marrow while qBittorrent or NZBGet is still downloading it. Marrow already knows the download client, the job and where its files are, so the player only needs the queue item's id and a Marrow API key.
 
-This page is the reference for anyone writing such a player. Marrow's own web player does not use it yet.
+Marrow's own web player does this with a **Watch now** button. The first part of this page is about that, and which downloads can be watched. The rest is the reference for anyone writing another player.
+
+## In Marrow
+
+**Watch now** is on each download under Activity, Queue, and on a title's page while something is downloading for it: beside the title, beside each download, and beside each episode (not on a phone, where the rows are too narrow). It needs the editor or admin role, like the queue itself.
+
+It opens a page that asks the download client for the start of the video first, shows how much has arrived, and plays as soon as it can. If the download holds several episodes, you choose one and Marrow asks for that one first. If no file name matches that episode, Marrow says so and lets you pick the file. It never plays a different one in its place. A paused download is resumed.
+
+- **If you catch up with the download, the video waits** and then carries on by itself. If it is arriving more slowly than it plays, the page says so, and about how long to leave it to watch without pauses.
+- **You can skip as far as the download has got.** The page shows how far that is.
+- **When it finishes and is imported, it keeps playing.** A button opens the copy in your library at the same place. An imported download opened afresh goes straight to the library player.
+- **Your place is kept,** when Marrow knows which film or episode it is. You can carry on later, here or from your library. The keys, speed, volume and full screen work as they do in the library player.
+- **If the download is cancelled,** playback stops and says why.
+
+Nothing is re-encoded. Almost everything is repackaged for the browser by ffmpeg as it arrives, which works for an MKV and needs only the start of the file. This keeps a second copy of what has arrived in Marrow's cache folder until a few minutes after you stop watching (45 minutes once all of it is repackaged). If that would leave the disk with too little room (a twentieth of it, at least 2 GiB and at most 10), Marrow does not start, or stops and clears the copy away, and the page says so. Marrow cannot read free space on Windows, so it does not check there. An MP4 with its index at the end is played as it is, because its index has been fetched already.
+
+Some things it cannot do:
+
+- **It plays only what your browser can decode.** Many browsers cannot play HEVC, Dolby Digital or DTS. The page says which part is the trouble. Once the download is in your library, the player there offers your media servers instead.
+- **It needs ffmpeg,** which the Docker image includes. Without it only an MP4 or WebM can be tried, and it may not start until the whole file has arrived.
+- **Subtitles** are not shown until the file is in the library.
 
 ## What works
 
@@ -45,6 +65,8 @@ With Docker, mount that folder into Marrow's container. If Marrow sees it under 
 
 All three take optional `season` and `episode` numbers, to choose a file in a season pack. Give both or neither. With neither, a queue item for exactly one episode uses that episode; otherwise the biggest video is chosen, leaving out samples and trailers.
 
+When an episode is asked for in a pack and no file name matches it, nothing is chosen: `ready` stays `false`, `unsure` is `true` and `files` lists the names. `POST /api/v1/queue/{id}/watch/choose` (with the same `season` and `episode`) and `{"file": "name"}` settles it, for every player, until Marrow restarts. A download for a single episode still uses its biggest video, unless there are several and that one is plainly another episode.
+
 Preparing does this:
 
 - **qBittorrent:** switches on sequential download and first-and-last-piece priority (only if they are off), and gives the chosen file the highest priority.
@@ -86,6 +108,8 @@ Preparing does this:
 | `progress` | 0 to 1. |
 | `state` | The download client's own word for the download's state. |
 | `reason` | A plain sentence when it cannot be watched yet, otherwise empty. |
+| `unsure` | Only when `true`: no file is plainly the episode asked for. |
+| `files` | The video names to choose from when `unsure`, and after one was chosen. Otherwise left out. |
 | `ranges` | Available `[start, end)` pairs, at most 64, only while `growing`. Always a list, never `null`. |
 
 ### Stream
