@@ -50,7 +50,8 @@ func (a *App) buildPhase4(ctx context.Context) error {
 				defer cancel()
 				a.refreshServers(bg, backendID, dir)
 			}()
-		}}
+		},
+		History: a.Engine.History}
 	a.Subs.Files = a.Files
 
 	a.Player = &player.Service{Files: a.Files, Log: a.Log, FFmpeg: a.Cfg.FFmpegPath, FFprobe: a.Cfg.FFprobePath, CacheDir: a.Cfg.Sub("cache", "hls")}

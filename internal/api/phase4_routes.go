@@ -25,7 +25,7 @@ import (
 )
 
 func (s *Server) phase4Routes() {
-	s.deleteItemFiles = s.Files.DeleteItemFiles
+	s.deleteItemFiles = func(ctx context.Context, itemID int64) error { return s.Files.DeleteItemFiles(byUser(ctx), itemID) }
 	// ffmpeg reads remote files through this; the token is its credential.
 	s.mux.HandleFunc("GET /api/v1/internal/raw/{token}", s.Files.ServeRaw)
 	s.storageRoutes()
@@ -34,6 +34,14 @@ func (s *Server) phase4Routes() {
 	s.mediaServerRoutes()
 	s.playerRoutes()
 	s.phase5Routes()
+}
+
+// byUser names the signed-in user to the file service, for the history.
+func byUser(ctx context.Context) context.Context {
+	if p, _ := ctx.Value(principalKey).(*auth.Principal); p != nil {
+		return mediafiles.WithActor(ctx, p.Username)
+	}
+	return ctx
 }
 
 // jsonRaw passes a stored JSON column through as JSON rather than a string.
@@ -463,7 +471,7 @@ func (s *Server) trashRoutes() {
 		if err != nil {
 			return err
 		}
-		fileID, err := s.Files.Restore(r.Context(), id)
+		fileID, err := s.Files.Restore(byUser(r.Context()), id)
 		if err != nil {
 			return errf(http.StatusConflict, "%v", err)
 		}
@@ -481,14 +489,14 @@ func (s *Server) trashRoutes() {
 		if err != nil {
 			return err
 		}
-		if err := s.Files.Purge(r.Context(), id); err != nil {
+		if err := s.Files.Purge(byUser(r.Context()), id); err != nil {
 			return errf(http.StatusBadGateway, "%v", err)
 		}
 		s.audit(r, "trash.purge", fmt.Sprint(id), nil)
 		return noContent(w)
 	})
 	s.handle("DELETE /api/v1/trash", auth.RoleAdmin, func(w http.ResponseWriter, r *http.Request) error {
-		n, err := s.Files.EmptyTrash(r.Context())
+		n, err := s.Files.EmptyTrash(byUser(r.Context()))
 		s.audit(r, "trash.empty", "", map[string]any{"files": n})
 		if err != nil {
 			return errf(http.StatusBadGateway, "%d files were deleted, then: %v", n, err)
@@ -508,7 +516,7 @@ func (s *Server) trashRoutes() {
 		if block {
 			rel, block = s.Engine.ReleaseOfFile(r.Context(), id)
 		}
-		if err := s.Files.Trash(r.Context(), id, "deleted"); err != nil {
+		if err := s.Files.Remove(byUser(r.Context()), id, mediafiles.Removal{Reason: "deleted", Blocked: block}); err != nil {
 			if errors.Is(err, mediafiles.ErrNoFile) {
 				return errNotFound
 			}

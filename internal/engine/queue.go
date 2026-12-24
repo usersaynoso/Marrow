@@ -38,6 +38,7 @@ type queueRow struct {
 	Retries      int
 	AddedAt      int64
 	OutputPath   string
+	Error        string
 	Paused       bool
 }
 
@@ -51,7 +52,7 @@ func (e *Engine) queueRows(ctx context.Context, where string, args ...any) ([]qu
 		prog, _ := r["progress"].(float64)
 		out = append(out, queueRow{ID: num(r["id"]), ItemID: num(r["media_item_id"]), EpisodeIDs: parseIDs(str(r["episode_ids"])), ClientID: num(r["download_client_id"]), IndexerID: num(r["indexer_id"]),
 			ClientItemID: str(r["client_item_id"]), Title: str(r["release_title"]), GUID: str(r["guid"]), Protocol: str(r["protocol"]), Size: num(r["size_bytes"]), Status: str(r["status"]),
-			Progress: prog, StalledSince: num(r["stalled_since"]), Retries: int(num(r["retries"])), AddedAt: num(r["added_at"]), OutputPath: str(r["output_path"]), Paused: num(r["paused"]) != 0})
+			Progress: prog, StalledSince: num(r["stalled_since"]), Retries: int(num(r["retries"])), AddedAt: num(r["added_at"]), OutputPath: str(r["output_path"]), Error: str(r["error"]), Paused: num(r["paused"]) != 0})
 	}
 	return out, nil
 }
@@ -87,6 +88,9 @@ func (e *Engine) PollQueue(ctx context.Context) error {
 			if firstErr == nil {
 				firstErr = fmt.Errorf("download client: %w", err)
 			}
+			for _, q := range list {
+				e.speeds.forget(q.ID)
+			}
 			e.Hub.Publish(events.TopicHealth, map[string]any{"client": clientID, "ok": false, "error": err.Error()})
 			continue
 		}
@@ -112,6 +116,11 @@ func (e *Engine) PollQueue(ctx context.Context) error {
 
 func (e *Engine) applyItem(ctx context.Context, q queueRow, it *download.Item, cr *ClientRow, cfg Config) {
 	now := e.Now().Unix()
+	if it.State == download.StateDownloading {
+		e.speeds.set(q.ID, Speed{BytesPerSecond: it.SpeedBps, ETASeconds: it.ETASeconds})
+	} else {
+		e.speeds.forget(q.ID)
+	}
 	switch it.State {
 	case download.StateCompleted:
 		path := download.MapPath(it.OutputPath, cr.Mappings)
@@ -225,17 +234,17 @@ func (e *Engine) ControlQueueItem(ctx context.Context, id int64, action string) 
 	return nil
 }
 
-// failQueue marks a download failed, blocklists the release, removes it from
-// the client and (within the retry budget) looks for a replacement.
-func (e *Engine) failQueue(ctx context.Context, q queueRow, reason string, removeFromClient bool, cfg Config) {
-	now := e.Now().Unix()
-	res, err := e.DB.ExecContext(ctx, `UPDATE queue_items SET status = 'failed', error = ?, updated_at = ? WHERE id = ? AND status NOT IN ('failed','imported')`, reason, now, q.ID)
+// markFailed marks a download failed, blocklists the release and removes it
+// from the client. It reports false when the download had already ended.
+func (e *Engine) markFailed(ctx context.Context, q queueRow, reason string, removeFromClient bool) bool {
+	res, err := e.DB.ExecContext(ctx, `UPDATE queue_items SET status = 'failed', error = ?, updated_at = ? WHERE id = ? AND status NOT IN ('failed','imported')`, reason, e.Now().Unix(), q.ID)
 	if err != nil {
-		return
+		return false
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
-		return
+		return false
 	}
+	e.speeds.forget(q.ID)
 	e.Blocklist(ctx, q.ItemID, q.Title, q.GUID, q.IndexerID, reason)
 	e.history(ctx, "failed", q.ItemID, q.EpisodeIDs, q.IndexerID, q.ClientID, q.Title, q.GUID, q.Size, 0, map[string]any{"reason": reason})
 	if removeFromClient && q.ClientID > 0 {
@@ -243,25 +252,30 @@ func (e *Engine) failQueue(ctx context.Context, q queueRow, reason string, remov
 	}
 	e.Log.Warn("download failed", "release", q.Title, "reason", reason)
 	e.Hub.Publish(events.TopicQueue, map[string]any{"op": "failed", "id": q.ID, "item": q.ItemID})
+	if q.ItemID > 0 {
+		_ = e.Library.RecomputeStatus(ctx, q.ItemID)
+	}
+	return true
+}
+
+// failQueue is markFailed for a download that went wrong: it tells the user
+// and (within the retry budget) looks for a replacement.
+func (e *Engine) failQueue(ctx context.Context, q queueRow, reason string, removeFromClient bool, cfg Config) {
+	if !e.markFailed(ctx, q, reason, removeFromClient) {
+		return
+	}
 	e.Hub.Notify("failure", "Download failed", q.Title+": "+reason, map[string]any{"item": q.ItemID})
 	if q.ItemID == 0 {
 		return
 	}
-	_ = e.Library.RecomputeStatus(ctx, q.ItemID)
 	// Count failures for this item across its recent attempts.
 	var fails int
-	_ = e.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM grab_history WHERE media_item_id = ? AND event = 'failed' AND created_at > ?`, q.ItemID, now-48*3600).Scan(&fails)
+	_ = e.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM grab_history WHERE media_item_id = ? AND event = 'failed' AND created_at > ?`, q.ItemID, e.Now().Unix()-48*3600).Scan(&fails)
 	if fails > cfg.MaxRetries {
 		e.Log.Info("retry budget spent; leaving it to the scheduled search", "item", q.ItemID)
 		return
 	}
-	go func() {
-		rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Minute)
-		defer cancel()
-		if _, err := e.SearchItem(rctx, q.ItemID, false); err != nil && !errors.Is(err, ErrNoIndexers) {
-			e.Log.Warn("replacement search failed", "item", q.ItemID, "err", err)
-		}
-	}()
+	e.replace(ctx, []int64{q.ItemID})
 }
 
 // removeFromClient takes a download out of its client. Clients that cannot
@@ -349,13 +363,7 @@ func (e *Engine) RejectRelease(ctx context.Context, r FileRelease) {
 	if !r.Monitored {
 		return
 	}
-	go func() {
-		sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Minute)
-		defer cancel()
-		if _, err := e.SearchItem(sctx, r.ItemID, false); err != nil && !errors.Is(err, ErrNoIndexers) {
-			e.Log.Warn("replacement search failed", "item", r.ItemID, "err", err)
-		}
-	}()
+	e.replace(ctx, []int64{r.ItemID})
 }
 
 // RemoveQueueItem takes a download out of the queue. blocklist also bars
@@ -370,19 +378,29 @@ func (e *Engine) RemoveQueueItem(ctx context.Context, id int64, deleteData, bloc
 	}
 	q := rows[0]
 	if blocklist && q.Status != "failed" && q.Status != "imported" {
-		e.failQueue(ctx, q, "removed and blocklisted by hand", true, e.Config(ctx))
+		if e.markFailed(ctx, q, byHand, true) && q.ItemID > 0 {
+			// Asked for by hand, so the retry budget does not come into it.
+			e.replace(ctx, []int64{q.ItemID})
+		}
 		return nil
 	}
+	return e.dropQueueRow(ctx, q, deleteData)
+}
+
+// dropQueueRow takes a download off the list and, unless it is already in
+// the library, out of its client.
+func (e *Engine) dropQueueRow(ctx context.Context, q queueRow, deleteData bool) error {
 	if q.ClientID > 0 && q.Status != "imported" {
 		e.removeFromClient(ctx, q, deleteData)
 	}
-	if _, err := e.DB.ExecContext(ctx, `DELETE FROM queue_items WHERE id = ?`, id); err != nil {
+	if _, err := e.DB.ExecContext(ctx, `DELETE FROM queue_items WHERE id = ?`, q.ID); err != nil {
 		return err
 	}
+	e.speeds.forget(q.ID)
 	if q.ItemID > 0 {
 		_ = e.Library.RecomputeStatus(ctx, q.ItemID)
 	}
-	e.Hub.Publish(events.TopicQueue, map[string]any{"op": "removed", "id": id, "item": q.ItemID})
+	e.Hub.Publish(events.TopicQueue, map[string]any{"op": "removed", "id": q.ID, "item": q.ItemID})
 	return nil
 }
 
@@ -402,6 +420,7 @@ func (e *Engine) RemoveItemDownloads(ctx context.Context, itemID int64) int {
 		}
 		if _, err := e.DB.ExecContext(ctx, `DELETE FROM queue_items WHERE id = ?`, q.ID); err == nil {
 			n++
+			e.speeds.forget(q.ID)
 			e.Hub.Publish(events.TopicQueue, map[string]any{"op": "removed", "id": q.ID, "item": itemID})
 		}
 	}
