@@ -89,7 +89,8 @@ type Provider interface {
 	Series(ctx context.Context, tmdbID int64) (*Series, error)
 	// FindExternal resolves an IMDb ("imdb_id") or TVDB ("tvdb_id") id.
 	FindExternal(ctx context.Context, source, id string) ([]Summary, error)
-	// Browse returns a curated list: trending, popular or upcoming.
+	// Browse returns the first page of a curated list: trending, popular,
+	// top_rated or upcoming.
 	Browse(ctx context.Context, mediaType, list string) ([]Summary, error)
 	// List returns the items of a public TMDB list.
 	List(ctx context.Context, listID string) ([]Summary, error)

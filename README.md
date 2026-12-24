@@ -57,7 +57,7 @@ Type in the side menu. Titles you already have come first; anything else can be 
 
 ### Discover
 
-Browse what is popular and new, and add what takes your fancy.
+Browse what is trending, popular, top rated or coming soon, or pick a genre, and add what takes your fancy. What you already have is left out.
 
 | Light | Dark |
 | --- | --- |
@@ -65,7 +65,7 @@ Browse what is popular and new, and add what takes your fancy.
 
 ### Home
 
-A start page for the whole server: recent additions, plus tiles for your other services with a health badge on each.
+A start page for the whole server: what is downloading, what is coming up and recent additions, plus tiles for your other services with a health badge on each.
 
 | Light | Dark |
 | --- | --- |
@@ -73,7 +73,7 @@ A start page for the whole server: recent additions, plus tiles for your other s
 
 ### Calendar and wanted list
 
-See what is coming out, and what Marrow is still looking for.
+See what is coming out by month, week or list, and what Marrow is still looking for. Search for one episode, or stop looking for it, without leaving the page.
 
 | Calendar | Wanted |
 | --- | --- |

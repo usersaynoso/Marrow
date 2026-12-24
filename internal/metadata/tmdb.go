@@ -281,34 +281,6 @@ func (t *TMDB) FindExternal(ctx context.Context, source, id string) ([]Summary, 
 	return append(summaries(out.Movies, "movie"), summaries(out.TV, "tv")...), nil
 }
 
-func (t *TMDB) Browse(ctx context.Context, mediaType, list string) ([]Summary, error) {
-	if mediaType != "tv" {
-		mediaType = "movie"
-	}
-	var path string
-	q := url.Values{}
-	switch list {
-	case "popular":
-		path = "/" + mediaType + "/popular"
-	case "upcoming":
-		if mediaType == "tv" {
-			path = "/tv/on_the_air"
-		} else {
-			path = "/movie/upcoming"
-			if r := t.config().Region; r != "" {
-				q.Set("region", r)
-			}
-		}
-	default:
-		path = "/trending/" + mediaType + "/week"
-	}
-	var page tmdbPage
-	if err := t.get(ctx, path, q, 6*time.Hour, &page); err != nil {
-		return nil, err
-	}
-	return summaries(page.Results, mediaType), nil
-}
-
 func (t *TMDB) List(ctx context.Context, listID string) ([]Summary, error) {
 	var out []Summary
 	for page := 1; page <= 25; page++ {

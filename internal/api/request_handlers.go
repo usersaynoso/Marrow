@@ -285,9 +285,12 @@ func (s *Server) portalRoutes() {
 			return ok(w, out)
 		}
 		like := "%" + text + "%"
-		lib, err := s.DB.Rows(ctx, `SELECT id, media_type, title, year, poster_url, status FROM media_items WHERE title LIKE ? OR original_title LIKE ? OR aliases_json LIKE ? ORDER BY (title LIKE ?) DESC, sort_title LIMIT 12`, like, like, like, text+"%")
+		lib, err := s.DB.Rows(ctx, `SELECT id, media_type, title, year, poster_url, status, monitored, series_status FROM media_items WHERE title LIKE ? OR original_title LIKE ? OR aliases_json LIKE ? ORDER BY (title LIKE ?) DESC, sort_title LIMIT 12`, like, like, like, text+"%")
 		if err != nil {
 			return err
+		}
+		for _, m := range lib {
+			m["monitored"] = m["monitored"] == int64(1)
 		}
 		out["library"] = lib
 		tiles, err := s.DB.Rows(ctx, `SELECT id, title, url, icon, category, embed, min_role, health_status FROM portal_tiles WHERE title LIKE ? OR category LIKE ? ORDER BY position LIMIT 8`, like, like)

@@ -1,18 +1,20 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { AppWindow, ExternalLink, LayoutGrid, RefreshCw, Search } from 'lucide-react'
-import { useEffect, useState, type ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import { Link, useNavigate } from 'react-router'
 
 import { api } from '@/lib/api'
+import { useDebounced } from '@/lib/page-state'
 import { useMe } from '@/lib/session'
 import type { Discovered, LibraryRow, MediaRequest, Tile } from '@/lib/types'
 import { Badge, Button, Card, Empty, IconButton, Input, PageHeader, Panel, Section, Spinner, cx } from '@/ui/kit'
-import { AddDrawer, PosterCard, StatusBadge } from '@/ui/media'
+import { AddDrawer, PosterCard, PosterStatus } from '@/ui/media'
 
 import { Results } from './Discover'
+import { ComingUp, DownloadingNow, Glance } from './home/blocks'
 
-/** Extra dashboard blocks added by later features (queue, calendar). */
-export const homeBlocks: (() => ReactNode)[] = []
+/** Dashboard blocks, in order. Each hides itself when it has nothing to show. */
+export const homeBlocks: (() => ReactNode)[] = [DownloadingNow, ComingUp]
 
 type Found = { library: LibraryRow[]; tiles: Tile[]; discover: Discovered[] }
 
@@ -53,15 +55,6 @@ export function TileCard({ tile }: { tile: Tile }) {
   )
 }
 
-function useDebounced<T>(value: T, ms: number): T {
-  const [v, setV] = useState(value)
-  useEffect(() => {
-    const t = setTimeout(() => setV(value), ms)
-    return () => clearTimeout(t)
-  }, [value, ms])
-  return v
-}
-
 export function Home() {
   const { can, account } = useMe()
   const qc = useQueryClient()
@@ -82,7 +75,6 @@ export function Home() {
   const hour = new Date().getHours()
   const greeting = hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening'
   const rows = recent.data ?? []
-  const counts = { movie: rows.filter((r) => r.media_type === 'movie').length, tv: rows.filter((r) => r.media_type === 'tv').length, wanted: rows.filter((r) => r.status === 'wanted' || r.status === 'partial').length }
 
   return (
     <div>
@@ -121,7 +113,7 @@ export function Home() {
               <Section title="In your library">
                 <div className="grid grid-cols-[repeat(auto-fill,minmax(8.5rem,1fr))] gap-x-4 gap-y-6">
                   {found.data.library.map((r) => (
-                    <PosterCard key={r.id} to={`/library/${r.id}`} src={r.poster_url} title={r.title} type={r.media_type} subtitle={r.year || ''} badge={r.status !== 'available' && <StatusBadge status={r.status} ended={r.series_status === 'ended'} />} />
+                    <PosterCard key={r.id} to={`/library/${r.id}`} src={r.poster_url} title={r.title} type={r.media_type} subtitle={r.year || ''} badge={<PosterStatus status={r.status} monitored={r.monitored} ended={r.series_status === 'ended'} />} />
                   ))}
                 </div>
               </Section>
@@ -141,6 +133,7 @@ export function Home() {
               <Badge tone="warn">Review</Badge>
             </Link>
           )}
+          <Glance rows={rows} />
           {homeBlocks.map((Block, i) => (
             <Block key={i} />
           ))}
@@ -191,13 +184,10 @@ export function Home() {
             </Section>
           )}
           {rows.length > 0 && (
-            <Section
-              title="Recently added"
-              description={`${counts.movie} ${counts.movie === 1 ? 'film' : 'films'} and ${counts.tv} series${counts.wanted > 0 ? `, ${counts.wanted} still wanted` : ''}.`}
-            >
+            <Section title="Recently added">
               <div className="grid grid-cols-[repeat(auto-fill,minmax(8.5rem,1fr))] gap-x-4 gap-y-6">
                 {rows.slice(0, 14).map((r) => (
-                  <PosterCard key={r.id} to={`/library/${r.id}`} src={r.poster_url} title={r.title} type={r.media_type} subtitle={r.year || ''} badge={r.status !== 'available' && <StatusBadge status={r.status} ended={r.series_status === 'ended'} />} />
+                  <PosterCard key={r.id} to={`/library/${r.id}`} src={r.poster_url} title={r.title} type={r.media_type} subtitle={r.year || ''} badge={<PosterStatus status={r.status} monitored={r.monitored} ended={r.series_status === 'ended'} />} />
                 ))}
               </div>
             </Section>
