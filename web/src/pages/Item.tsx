@@ -382,10 +382,11 @@ function TitlePage({ id }: { id: number }) {
           <Poster src={it.poster_url} title={it.title} type={it.media_type} className="w-36 shrink-0 self-start shadow-xl sm:w-44" />
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-2">
-              <StatusBadge status={it.status} ended={it.series_status === 'ended'} />
+              <StatusBadge status={it.status} monitored={it.monitored} ended={it.series_status === 'ended'} />
               {!it.monitored && (
                 <>
-                  <Badge>Not monitored</Badge>
+                  {/* With nothing here the status badge already says "Unmonitored". */}
+                  {it.status !== 'wanted' && <Badge>Not monitored</Badge>}
                   <span className="text-xs text-muted">Marrow is not looking for this.</span>
                 </>
               )}

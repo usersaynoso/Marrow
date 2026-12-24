@@ -4,6 +4,7 @@
 import { ArrowDown, ArrowUp, LayoutGrid, Search, SlidersHorizontal, Table2, X } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 
+import { useShortcutsEnabled } from '@/lib/shortcuts'
 import { shownStatus } from '@/lib/status'
 import type { LibraryRow, MediaType } from '@/lib/types'
 import { Button, Checkbox, Field, IconButton, Input, Pill, Select, cx } from '@/ui/kit'
@@ -75,7 +76,9 @@ export function LibraryFilters({ type, noun, rows, shown, view, counted, onText,
   const anyStatus = [...byStatus.values()].reduce((n, c) => n + c, 0)
 
   // "/" goes to the filter box, unless something is being typed or a dialog is open.
+  const shortcuts = useShortcutsEnabled()
   useEffect(() => {
+    if (!shortcuts) return
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented) return
       const at = e.target as HTMLElement | null
@@ -87,7 +90,7 @@ export function LibraryFilters({ type, noun, rows, shown, view, counted, onText,
     }
     document.addEventListener('keydown', onKey)
     return () => document.removeEventListener('keydown', onKey)
-  }, [])
+  }, [shortcuts])
 
   const chips: { key: keyof Filters; label: ReactNode }[] = pickers.filter((p) => view[p.key]).map((p) => ({ key: p.key, label: p.options.find((o) => o.value === view[p.key])?.label }))
   if (view.missing) chips.push({ key: 'missing', label: 'Missing episodes' })
