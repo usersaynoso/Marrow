@@ -254,7 +254,7 @@ func (s *Service) liveSession(l *Live, info *mediainfo.Info, audioIdx int) (*ses
 		_ = os.RemoveAll(dir)
 		return nil, err
 	}
-	se := s.launch(&session{id: id, key: key, dir: dir, release: feed.Done, live: feed}, info, audioIdx, feed.URL, l.liveInput(), false)
+	se := s.launch(&session{id: id, key: key, dir: dir, release: feed.Done, live: feed}, info, audioIdx, feed.URL, l.liveInput(), nil)
 	s.sessions[id] = se
 	s.evictLocked()
 	every := s.spaceEvery

@@ -46,6 +46,11 @@ type Service struct {
 
 	spaceEvery time.Duration // how often a live session checks it; tests shorten it
 
+	// stalls is set once ffmpeg has failed to start part-way through a file
+	// it was reading slowly. Such starts are then made at full speed.
+	stalls   atomic.Bool
+	patience time.Duration // instead of stallAfter, in tests
+
 	mu       sync.Mutex
 	sessions map[string]*session
 	probes   map[string]*mediainfo.Info
@@ -296,7 +301,7 @@ func (s *Service) HLSStartAt(ctx context.Context, fileID int64, audio int, at fl
 		if se.key == key && (!se.finished() || se.err == nil) && se.covers(at) {
 			se.last = time.Now()
 			s.mu.Unlock()
-			return se.id, se.start, s.await(ctx, se)
+			return se.id, se.start, s.await(ctx, se, startWait)
 		}
 	}
 	s.mu.Unlock()
@@ -318,32 +323,65 @@ func (s *Service) HLSStartAt(ctx context.Context, fileID int64, audio int, at fl
 	}
 
 	start := func(throttle bool) *session {
-		var input []string
+		var input, output []string
 		if throttle {
 			// Read remote files only a little faster than they play, so a
 			// few minutes' viewing does not download the whole film.
 			input = []string{"-readrate", "4"}
 		}
 		if at > 0 {
-			// The times stay those of the whole file. A transport stream has no
-			// index, and a seek in one can land a little late.
+			// A transport stream has no index, and a seek in one can land a
+			// little late.
 			seek := at
 			if info.Container == "mpegts" {
 				seek = max(0, at-15)
 			}
-			input = append(input, "-ss", strconv.FormatFloat(seek, 'f', 3, 64), "-copyts", "-start_at_zero")
+			from := strconv.FormatFloat(seek, 'f', 3, 64)
+			input = append(input, "-ss", from)
+			// The times stay those of the whole file, and are written in the
+			// segments themselves. Left to itself ffmpeg notes the offset once
+			// in the header, which hls.js does not read. -copyts would keep
+			// the times too, but with -readrate ffmpeg 8.0 then waits as long
+			// as the part it skipped would take to play.
+			output = []string{"-output_ts_offset", from, "-hls_segment_options", "movflags=+frag_discont"}
 		}
-		return s.launch(&session{id: id, key: key, dir: dir, release: release}, info, audioIdx, src, input, at > 0)
+		return s.launch(&session{id: id, key: key, dir: dir, release: release}, info, audioIdx, src, input, output)
+	}
+	restart := func(old *session) *session {
+		old.cancel()
+		<-old.done
+		_ = os.RemoveAll(dir)
+		_ = os.MkdirAll(dir, 0o750)
+		return start(false)
 	}
 
-	se := start(l.Meta.Remote)
-	err = s.await(ctx, se)
-	if err != nil && l.Meta.Remote && strings.Contains(se.stderr.String(), "readrate") {
+	partWay := at > 0
+	throttle := l.Meta.Remote && !(partWay && s.stalls.Load())
+	se := start(throttle)
+	if throttle && partWay {
+		// Should some ffmpeg still wait for the part it skipped, reading at
+		// full speed is better than not playing.
+		patience := s.patience
+		if patience <= 0 {
+			patience = stallAfter
+		}
+		if err = s.await(ctx, se, patience); errors.Is(err, errTooSlow) {
+			se = restart(se)
+			began := time.Now()
+			err = s.await(ctx, se, startWait)
+			// Slow storage is slow either way, and must not end the throttle
+			// for everything that is played later.
+			if err == nil && time.Since(began) < patience/2 && !s.stalls.Swap(true) {
+				s.Log.Warn("this version of ffmpeg does not start when it is asked to begin part-way through a remote file and read it slowly, so Marrow will read such files at full speed until it is restarted")
+			}
+		}
+	} else {
+		err = s.await(ctx, se, startWait)
+	}
+	if err != nil && throttle && strings.Contains(se.stderr.String(), "readrate") {
 		// An older ffmpeg without -readrate.
-		se.cancel()
-		<-se.done
-		se = start(false)
-		err = s.await(ctx, se)
+		se = restart(se)
+		err = s.await(ctx, se, startWait)
 	}
 	if err == nil && at > 0 {
 		se.start, se.lead, err = s.firstTime(ctx, dir)
@@ -371,8 +409,8 @@ func (s *Service) HLSStartAt(ctx context.Context, fileID int64, audio int, at fl
 }
 
 // launch starts ffmpeg repackaging src into se.dir. input holds options for
-// how the source is read; partWay is set when they begin after the start of it.
-func (s *Service) launch(se *session, info *mediainfo.Info, audioIdx int, src string, input []string, partWay bool) *session {
+// how the source is read, and output any extra ones for how it is written.
+func (s *Service) launch(se *session, info *mediainfo.Info, audioIdx int, src string, input, output []string) *session {
 	args := append([]string{"-nostdin", "-v", "error"}, input...)
 	args = append(args, "-i", src, "-map", fmt.Sprintf("0:%d", info.Video.Index))
 	if audioIdx >= 0 {
@@ -387,12 +425,8 @@ func (s *Service) launch(se *session, info *mediainfo.Info, audioIdx int, src st
 	}
 	args = append(args, "-f", "hls", "-hls_time", "6", "-hls_list_size", "0", "-hls_playlist_type", "event",
 		"-hls_segment_type", "fmp4", "-hls_fmp4_init_filename", "init.mp4", "-hls_flags", "independent_segments",
-		"-hls_segment_filename", filepath.Join(se.dir, "seg%05d.m4s"), filepath.Join(se.dir, "index.m3u8"))
-	if partWay {
-		// Put the times in the segments themselves. Left to itself ffmpeg
-		// notes the offset once in the header, which hls.js does not read.
-		args = slices.Insert(args, len(args)-1, "-hls_segment_options", "movflags=+frag_discont")
-	}
+		"-hls_segment_filename", filepath.Join(se.dir, "seg%05d.m4s"))
+	args = append(append(args, output...), filepath.Join(se.dir, "index.m3u8"))
 	cctx, cancel := context.WithCancel(context.Background())
 	se.cancel, se.done = cancel, make(chan struct{})
 	se.last, se.started = time.Now(), time.Now()
@@ -425,9 +459,20 @@ func firstLine(s, fallback string) string {
 	return s
 }
 
-// await waits until the session has a playlist with at least one segment.
-func (s *Service) await(ctx context.Context, se *session) error {
-	deadline := time.NewTimer(45 * time.Second)
+const (
+	// startWait is how long a file may take to start.
+	startWait = 45 * time.Second
+	// stallAfter is how long a throttled start part-way may take before it is
+	// tried again at full speed.
+	stallAfter = 6 * time.Second
+)
+
+var errTooSlow = errors.New("the file took too long to start - the storage it is on may be slow or unreachable")
+
+// await waits until the session has a playlist with at least one segment, or
+// returns errTooSlow after the time given.
+func (s *Service) await(ctx context.Context, se *session, limit time.Duration) error {
+	deadline := time.NewTimer(limit)
 	defer deadline.Stop()
 	tick := time.NewTicker(100 * time.Millisecond)
 	defer tick.Stop()
@@ -447,7 +492,7 @@ func (s *Service) await(ctx context.Context, se *session) error {
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-deadline.C:
-			return errors.New("the file took too long to start - the storage it is on may be slow or unreachable")
+			return errTooSlow
 		case <-tick.C:
 		}
 	}

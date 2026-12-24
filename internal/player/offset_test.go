@@ -1,16 +1,21 @@
 package player
 
 import (
+	"bytes"
 	"encoding/binary"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/usersaynoso/marrow/internal/storage"
 )
 
 // long makes a two-minute video with a keyframe every 7.3 seconds, so that
@@ -91,22 +96,88 @@ func TestHLSFromPartWay(t *testing.T) {
 	}
 }
 
-// The throttle used for remote files must count from where playback starts.
-func TestThrottleFromPartWay(t *testing.T) {
-	src := long(t, "film.mkv")
-	dir := t.TempDir()
-	cmd := exec.Command("ffmpeg", "-nostdin", "-v", "error", "-readrate", "4", "-ss", "80", "-copyts", "-start_at_zero", "-i", src, "-c", "copy", "-f", "hls", "-hls_segment_type", "fmp4", "-hls_time", "6", filepath.Join(dir, "x.m3u8"))
-	if err := cmd.Start(); err != nil {
+// addRemote is addFile for a file on remote storage, which is read slowly.
+func (e *env) addRemote(t *testing.T, src string) int64 {
+	t.Helper()
+	data, err := os.ReadFile(src)
+	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = cmd.Process.Kill(); _ = cmd.Wait() }()
-	for i := 0; i < 80; i++ {
-		if b, err := os.ReadFile(filepath.Join(dir, "x.m3u8")); err == nil && strings.Contains(string(b), ".m4s") {
-			return
-		}
-		time.Sleep(100 * time.Millisecond)
+	mem := storage.NewMemory()
+	if err := mem.Put(e.ctx, "film.mkv", bytes.NewReader(data), int64(len(data))); err != nil {
+		t.Fatal(err)
 	}
-	t.Error("a throttled start part-way through waited for the part it skipped")
+	res, err := e.db.ExecContext(e.ctx, `INSERT INTO storage_backends (name, kind, enabled, created_at) VALUES ('Bucket', 's3', 1, 1)`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	backend, _ := res.LastInsertId()
+	e.store.Override(backend, mem)
+	return e.addFile(t, backend, "film.mkv", int64(len(data)))
+}
+
+// The throttle used for remote files must count from where playback starts.
+// ffmpeg 8.0 can instead wait for as long as the skipped part would play.
+func TestThrottleFromPartWay(t *testing.T) {
+	src := long(t, "film.mkv")
+	e := newEnv(t)
+	id := e.addRemote(t, src)
+	began := time.Now()
+	sid, start, err := e.svc.HLSStartAt(e.ctx, id, -1, 60)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if start <= 50 || start > 60 {
+		t.Errorf("asked for 60, began at %.3f", start)
+	}
+	if e.svc.stalls.Load() {
+		t.Error("a throttled start part-way through waited for the part it skipped")
+	}
+	se := e.svc.sessions[sid]
+	if !slices.Contains(se.cmd.Args, "-readrate") {
+		t.Errorf("the throttle was lost after %s: %v", time.Since(began), se.cmd.Args)
+	}
+	// A minute is left. Read four times as fast as it plays, that takes 15
+	// seconds; without the throttle, no time at all.
+	if se.finished() {
+		t.Error("the file was read at full speed")
+	}
+}
+
+// Should an ffmpeg stall all the same, the film still starts where it was
+// asked to, and the next one does not wait to find out again.
+func TestThrottleThatStalls(t *testing.T) {
+	src := long(t, "film.mkv")
+	e := newEnv(t)
+	id := e.addRemote(t, src)
+	real, err := exec.LookPath("ffmpeg")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fake := filepath.Join(t.TempDir(), "ffmpeg")
+	script := "#!/bin/sh\ncase \"$*\" in *-readrate*) exec sleep 60;; esac\nexec '" + real + "' \"$@\"\n"
+	if err := os.WriteFile(fake, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	var log bytes.Buffer
+	e.svc.FFmpeg, e.svc.patience = fake, 4*time.Second
+	e.svc.Log = slog.New(slog.NewTextHandler(&log, nil))
+	if _, start, err := e.svc.HLSStartAt(e.ctx, id, -1, 80); err != nil || start <= 70 || start > 80 {
+		t.Fatalf("began at %.3f: %v", start, err)
+	}
+	if !e.svc.stalls.Load() {
+		t.Error("the stall was not remembered")
+	}
+	began := time.Now()
+	if _, start, err := e.svc.HLSStartAt(e.ctx, id, -1, 40); err != nil || start <= 30 || start > 40 {
+		t.Fatalf("the second began at %.3f: %v", start, err)
+	}
+	if d := time.Since(began); d >= e.svc.patience {
+		t.Errorf("the second start waited %s", d)
+	}
+	if n := strings.Count(log.String(), "level=WARN"); n != 1 {
+		t.Errorf("%d warnings:\n%s", n, log.String())
+	}
 }
 
 func TestNeighbours(t *testing.T) {
