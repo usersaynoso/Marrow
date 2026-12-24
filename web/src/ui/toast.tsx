@@ -8,7 +8,9 @@ import { GlassToaster, toast as glassToast } from '@/components/liquid-glass/gla
 import { useTheme } from '@/lib/theme'
 
 type Kind = 'success' | 'error' | 'info'
-type Item = { id: number; kind: Kind; title: string; description?: string }
+/** One thing to do about it, such as Undo. It closes the notification. */
+export type ToastAction = { label: string; onAction: () => void }
+type Item = { id: number; kind: Kind; title: string; description?: string; action?: ToastAction }
 
 let items: Item[] = []
 let seq = 0
@@ -20,21 +22,21 @@ function dismiss(id: number) {
   emit()
 }
 
-function push(kind: Kind, title: string, description?: string) {
+function push(kind: Kind, title: string, description?: string, action?: ToastAction) {
   if (document.documentElement.dataset.glass !== 'flat') {
-    glassToast[kind](title, description ? { description } : undefined)
+    glassToast[kind](title, description || action ? { description, action } : undefined)
     return
   }
   const id = ++seq
-  items = [...items, { id, kind, title, description }].slice(-4)
+  items = [...items, { id, kind, title, description, action }].slice(-4)
   emit()
   setTimeout(() => dismiss(id), kind === 'error' ? 8000 : 5000)
 }
 
 export const notify = {
-  success: (title: string, description?: string) => push('success', title, description),
-  error: (title: string, description?: string) => push('error', title, description),
-  info: (title: string, description?: string) => push('info', title, description),
+  success: (title: string, description?: string, action?: ToastAction) => push('success', title, description, action),
+  error: (title: string, description?: string, action?: ToastAction) => push('error', title, description, action),
+  info: (title: string, description?: string, action?: ToastAction) => push('info', title, description, action),
 }
 
 const icons = { success: CheckCircle2, error: TriangleAlert, info: Info }
@@ -59,6 +61,11 @@ function FlatToaster() {
               <p className="text-sm font-semibold">{t.title}</p>
               {t.description && <p className="mt-0.5 text-[13px] text-muted">{t.description}</p>}
             </div>
+            {t.action && (
+              <button type="button" onClick={() => (dismiss(t.id), t.action?.onAction())} className="shrink-0 text-[13px] font-semibold text-accent hover:underline">
+                {t.action.label}
+              </button>
+            )}
             <button type="button" aria-label="Dismiss" onClick={() => dismiss(t.id)} className="text-muted hover:text-ink">
               <X className="size-4" />
             </button>

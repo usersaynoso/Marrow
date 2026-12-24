@@ -6,6 +6,7 @@ func (s *Server) featureRoutes() {
 	s.metadataRoutes()
 	s.presetRoutes()
 	s.libraryRoutes()
+	s.itemRoutes()
 	s.requestRoutes()
 	s.listRoutes()
 	s.portalRoutes()

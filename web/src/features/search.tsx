@@ -4,15 +4,18 @@
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ChevronDown, Download, ListFilter, Search, ShieldAlert } from 'lucide-react'
-import { Fragment, useState, type ReactNode } from 'react'
+import { Fragment, useCallback, useId, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 
 import { api, errorMessage } from '@/lib/api'
 import { fmtBytes } from '@/lib/format'
+import { useTopic } from '@/lib/live'
 import { useMe } from '@/lib/session'
 import { sourceNames, type Candidate, type ItemDetail } from '@/lib/types'
 import { HistoryTable } from '@/pages/Activity'
 import { itemSlots } from '@/pages/Item'
+import { downloadsByEpisode, useDownloads } from '@/pages/title/downloads'
+import { missingEpisodes } from '@/pages/title/facts'
 import { Badge, Button, Empty, ErrorNote, IconButton, Note, Section, Spinner, cx } from '@/ui/kit'
 import { Modal } from '@/ui/overlay'
 import { notify } from '@/ui/toast'
@@ -252,13 +255,30 @@ function SearchModal({ id, scope, onClose }: { id: number; scope: Scope | null; 
 function ItemActions({ d }: { d: ItemDetail }) {
   const { can } = useMe()
   const [scope, setScope] = useState<Scope | null>(null)
-  const auto = useAutoSearch(d.item.id)
+  const id = d.item.id
+  const auto = useAutoSearch(id)
+  const downloads = useDownloads(id)
+  const qc = useQueryClient()
+  // A series is searched in the background and says so when it has finished: "Last searched" has moved on.
+  useTopic(
+    'notify',
+    useCallback((n: unknown) => void ((n as { fields?: { item?: number } } | null)?.fields?.item === id && qc.invalidateQueries({ queryKey: ['item', id], exact: true })), [id, qc]),
+  )
   if (!can('editor')) return null
+  // A search fetches what is missing, and only looks for upgrades when nothing is.
+  const tv = d.item.media_type === 'tv'
+  // One that needs a look does not count as on its way: the search goes past it.
+  const coming = new Set(downloadsByEpisode(downloads?.filter((q) => q.status !== 'quarantined'), d).keys())
+  const missing = tv ? missingEpisodes(d, coming).length : 0
+  const upgrades = tv ? missing === 0 : d.item.status === 'available'
+  const label = !tv ? (upgrades ? 'Search for an upgrade' : 'Search') : upgrades ? 'Search for upgrades' : `Search for ${missing} missing ${missing === 1 ? 'episode' : 'episodes'}`
   return (
     <>
-      <Button variant="glass" size="sm" icon={<Search />} loading={auto.isPending} onClick={() => auto.mutate(d.item.status === 'available')}>
-        {d.item.status === 'available' ? 'Search for an upgrade' : 'Search'}
-      </Button>
+      {(!tv || missing > 0 || d.files.length > 0) && (
+        <Button variant="glass" size="sm" icon={<Search />} title={tv && !upgrades ? 'Monitored episodes that have aired and are not here yet' : undefined} loading={auto.isPending} onClick={() => auto.mutate(upgrades)}>
+          {label}
+        </Button>
+      )}
       {d.item.media_type === 'movie' && (
         <Button variant="glass" size="sm" icon={<ListFilter />} onClick={() => setScope({ label: d.item.title })}>
           Choose a release
@@ -303,12 +323,33 @@ itemSlots.episodeActions = (d, e) => (
   </>
 )
 
+const SHORT_HISTORY = 5
+const COUNTED = 50 // the most the title's own details hold
+
 function ItemHistory({ d }: { d: ItemDetail }) {
   const { can } = useMe()
+  const [open, setOpen] = useState(false)
+  const tableId = useId()
   if (!can('editor')) return null
+  const n = d.history.length
+  if (n === 0) return null
+  const long = n > SHORT_HISTORY
   return (
-    <Section title="History">
-      <HistoryTable item={d.item.id} />
+    <Section
+      title="History"
+      actions={
+        long && (
+          <Button variant="quiet" size="sm" className="-my-1.5 -mr-3.5" icon={<ChevronDown className={cx('transition-transform', open && 'rotate-180')} />} iconPosition="end" aria-expanded={open} aria-controls={open ? tableId : undefined} onClick={() => setOpen(!open)}>
+            {open ? 'Hide' : `Show ${n >= COUNTED ? `${COUNTED} or more` : n} events`}
+          </Button>
+        )
+      }
+    >
+      {(open || !long) && (
+        <div id={tableId}>
+          <HistoryTable item={d.item.id} />
+        </div>
+      )}
     </Section>
   )
 }
