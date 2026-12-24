@@ -1,4 +1,4 @@
-import { ArchiveRestore, BellRing, Captions, Database, Globe, HeartPulse, Import, FolderTree, MonitorPlay, Trash2, HardDriveDownload, Info, Radar, Inbox, KeyRound, LayoutGrid, ListPlus, ListTodo, ScrollText, SlidersHorizontal, UserRound, Users, type LucideIcon } from 'lucide-react'
+import { ArchiveRestore, BellRing, Captions, CircleCheck, Database, Globe, HeartPulse, Import, FolderTree, MonitorPlay, Trash2, HardDriveDownload, Info, Radar, Inbox, KeyRound, LayoutGrid, ListPlus, ListTodo, ScrollText, SlidersHorizontal, UserRound, Users, type LucideIcon } from 'lucide-react'
 import type { ComponentType } from 'react'
 
 import type { Role } from '@/lib/api'
@@ -12,6 +12,7 @@ import { Metadata } from './Metadata'
 import { Backups, Health, ImportTools, Notifications, RemoteAccess } from './Ops'
 import { Lists, PortalSettings, RequestSettings, Tasks } from './Phase2'
 import { Presets } from './Presets'
+import { TraktSettings } from './Trakt'
 import { MediaServers, StorageSettings, Trash } from './Storage'
 import { UsersSection } from './Users'
 
@@ -27,6 +28,7 @@ export const sections: SettingsSection[] = [
   { id: 'requests', group: 'Library', label: 'Requests', blurb: 'How many titles people may ask for.', icon: Inbox, min: 'admin', component: RequestSettings },
 
   { id: 'media-servers', group: 'Library', label: 'Media servers', blurb: 'Plex, Jellyfin and Emby: rescans and links.', icon: MonitorPlay, min: 'admin', component: MediaServers },
+  { id: 'trakt', group: 'Library', label: 'Trakt', blurb: 'Whether people can sync what they have watched.', icon: CircleCheck, min: 'admin', component: TraktSettings },
   { id: 'import', group: 'Library', label: 'Bring a library across', blurb: 'From Radarr, Sonarr or folders already on disk.', icon: Import, min: 'admin', component: ImportTools },
   { id: 'trash', group: 'Library', label: 'Trash', blurb: 'Deleted and replaced files, kept for a while.', icon: Trash2, min: 'editor', component: Trash },
 

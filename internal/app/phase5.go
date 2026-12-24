@@ -10,6 +10,7 @@ import (
 	"github.com/usersaynoso/marrow/internal/doctor"
 	"github.com/usersaynoso/marrow/internal/notify"
 	"github.com/usersaynoso/marrow/internal/sched"
+	"github.com/usersaynoso/marrow/internal/trakt"
 	"github.com/usersaynoso/marrow/internal/tunnel"
 	"github.com/usersaynoso/marrow/internal/update"
 )
@@ -23,15 +24,19 @@ func (a *App) buildPhase5(ctx context.Context) error {
 	a.OnClose(a.Tunnel.Stop)
 	a.Updates = &update.Service{Settings: a.Settings, Runtime: a.Runtime}
 	a.Watch = a.newWatch()
+	a.Trakt = trakt.New(a.DB, a.Box, a.Settings, a.Watched, a.Hub, a.Log)
+	a.OnClose(a.Trakt.Close)
 
 	a.Sched.Add(sched.Job{Name: "backup.scheduled", Label: "Back up the database", Every: 30 * time.Minute, Jitter: 0.1, StartDelay: 4 * time.Minute, Run: a.Backups.RunScheduled})
 	a.Sched.Add(sched.Job{Name: "health.watch", Label: "Run the health checks", Every: 30 * time.Minute, Jitter: 0.2, StartDelay: 6 * time.Minute, Run: a.watchHealth})
 	a.Sched.Add(sched.Job{Name: "updates.check", Label: "Look for a newer Marrow", Every: 12 * time.Hour, Jitter: 0.2, StartDelay: 5 * time.Minute, Run: a.Updates.Job})
+	a.Sched.Add(sched.Job{Name: "trakt.sync", Label: "Sync what has been watched with Trakt", Every: time.Hour, Jitter: 0.2, StartDelay: 3 * time.Minute, Run: a.Trakt.Task})
 	return nil
 }
 
 func (a *App) startPhase5(ctx context.Context) {
 	go a.Notify.Run(ctx)
+	go a.Trakt.Run(ctx)
 	a.Tunnel.Start(ctx)
 }
 

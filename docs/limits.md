@@ -12,6 +12,7 @@ Decisions taken for version 0.1, and things that are not done yet.
 
 ## Not done
 
+- **Trakt** covers what has been watched and nothing else: not ratings, watchlists, collections or what is playing now ([trakt.md](trakt.md)).
 - **Archives are not unpacked.** A download that arrives as RAR or ZIP files is quarantined for you to deal with. Most download clients can unpack for you.
 - **Seeking in repackaged playback** by dragging the bar only reaches as far as ffmpeg has got. The number keys go further: Marrow then repackages from there. Direct playback seeks freely.
 - **A file holding several episodes** is recorded once per episode, pointing at the same file.
@@ -39,6 +40,7 @@ The automated tests exercise each integration against a mock that behaves as its
 - Sign-in with a real OpenID Connect provider.
 - Importing from a live Radarr or Sonarr.
 - Watching a download before it has finished, against a live qBittorrent or NZBGet.
+- Trakt: signing in with a code, renewing the connection, and reading and changing a real history.
 
 ## Platforms
 

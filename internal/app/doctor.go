@@ -440,6 +440,7 @@ func (a *App) SupportBundle(ctx context.Context) []d.File {
 			"root_folders":     shape(`SELECT media_type, naming_preset, naming_template != '' AS custom_naming FROM root_folders`),
 			"media_servers":    shape(`SELECT kind, enabled FROM sync_targets`),
 			"notifications":    shape(`SELECT kind, enabled, events_json FROM notification_channels`),
+			"trakt":            shape(`SELECT needs_reconnect, last_error != '' AS in_trouble, retry_at > 0 AS waiting FROM trakt_links`),
 			"queue":            shape(`SELECT status, protocol, COUNT(*) AS n FROM queue_items GROUP BY status, protocol`),
 		}},
 		{Name: "logs.txt", Text: logs.String()},

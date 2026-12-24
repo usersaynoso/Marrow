@@ -56,6 +56,14 @@ Pushing a tag named `v0.1.x` is the whole trigger. [.github/workflows/release.ym
 
 Nothing is built or uploaded by hand. If a platform fails, fix the cause and release the next patch number; do not publish a partial release.
 
+## The Trakt client ID
+
+Release builds carry the client ID of Marrow's own Trakt app, so that people can connect to Trakt without making an app themselves ([trakt.md](trakt.md)). It is the repository secret `TRAKT_CLIENT_ID` (Settings, Secrets and variables, Actions) and is never committed. The Release workflow passes it to the Mac app, the Linux and Windows programs and the Docker image; the Linux packages and the Windows installer are made from those programs. CI does not get it.
+
+If the secret is missing, the release still builds, and Trakt then asks the admin for an app of their own. After a release, open Settings, Trakt on an installed copy: **Built-in Trakt app** should say Yes.
+
+The ID is kept out of the workflow logs: GitHub masks it, make and the Mac script never print it, and nothing runs with `set -x`. Do not add that to a step that has the ID. It is not a secret once released, though, and that is accepted. It can be read out of any published program, and because it is a Docker build argument it may also show in the image's build record (provenance) or in `docker history` of the build stage. It names the app and is not a password.
+
 ## Steps
 
 1. Make sure `main` is green in CI.

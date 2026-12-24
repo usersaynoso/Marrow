@@ -40,6 +40,8 @@ jobs:
             *) echo "::error::${GITHUB_REF_NAME} is not a v0.1.x tag. See docs/releasing.md."; exit 1 ;;
           esac
       - name: Mac app, Apple silicon and Intel
+        env:
+          TRAKT_CLIENT_ID: ${{ secrets.TRAKT_CLIENT_ID }}
         run: make web && make mac-app VERSION=${GITHUB_REF_NAME}
       - uses: actions/upload-artifact@v4
         with:
@@ -76,6 +78,8 @@ jobs:
           go vet ./...
           go test -count=1 ./...
       - name: Binaries
+        env:
+          TRAKT_CLIENT_ID: ${{ secrets.TRAKT_CLIENT_ID }}
         run: make dist VERSION=${GITHUB_REF_NAME} PLATFORMS="linux/amd64 linux/arm64 linux/arm windows/amd64"
       - name: Windows installer
         run: |
@@ -114,7 +118,9 @@ jobs:
           file: deploy/Dockerfile
           platforms: linux/amd64,linux/arm64
           push: true
-          build-args: VERSION=${{ github.ref_name }}
+          build-args: |
+            VERSION=${{ github.ref_name }}
+            TRAKT_CLIENT_ID=${{ secrets.TRAKT_CLIENT_ID }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
       - name: Publish the release

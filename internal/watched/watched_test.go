@@ -255,3 +255,43 @@ func TestSetFromRemote(t *testing.T) {
 		t.Error("a newer remote unmark was ignored")
 	}
 }
+
+func TestMarkingAgainAfterUnmarking(t *testing.T) {
+	e := newEnv(t)
+	film := []Ref{{ItemID: 1}}
+	mark := func(at int64) int64 {
+		t.Helper()
+		if _, err := e.svc.MarkWatched(e.ctx, 1, film, at, SourceMarrow); err != nil {
+			t.Fatal(err)
+		}
+		return e.marks(1, 1)[0].WatchedAt
+	}
+	unmark := func() {
+		t.Helper()
+		if _, err := e.svc.MarkUnwatched(e.ctx, 1, film, SourceMarrow); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mark(1000)
+	unmark()
+	if at := mark(0); at != 1000 {
+		t.Errorf("a change of mind is dated %d", at)
+	}
+	unmark()
+	e.exec(`UPDATE watched SET updated_at = updated_at - 600`)
+	if at := mark(0); at < db.Now()-5 {
+		t.Errorf("marked again later, and dated %d", at)
+	}
+	unmark()
+	if at := mark(2000); at != 2000 {
+		t.Errorf("a date that was given became %d", at)
+	}
+
+	e.exec(`UPDATE watched SET source = 'trakt', updated_at = 5`)
+	if n, err := e.svc.Reassert(e.ctx, 1, []Ref{{ItemID: 1}, {ItemID: 2, EpisodeID: 1}}); err != nil || n != 1 {
+		t.Fatal(n, err)
+	}
+	if m := e.marks(1, 1)[0]; m.Source != SourceMarrow || m.WatchedAt != 2000 || m.UpdatedAt < db.Now()-5 {
+		t.Errorf("%+v", m)
+	}
+}
