@@ -764,6 +764,12 @@ func (s *Service) place(ctx context.Context, q *queueRow, it *item, b storage.Ba
 	}
 	destKey := storage.Join(it.RootPath, relPath+u.file.Ext)
 
+	// Why any old copy makes way, for the history.
+	why := mediafiles.Removal{Reason: "upgraded"}
+	if force {
+		why.Why = "replaced by a copy imported by hand"
+	}
+
 	// Duplicate protection: never replace a file with one that is no better.
 	if len(old) > 0 && !force {
 		best := 0
@@ -776,6 +782,7 @@ func (s *Service) place(ctx context.Context, q *queueRow, it *item, b storage.Ba
 		// The same quality in a good deal less space, where the preset asks for that.
 		if !better && tier == best && s.Smaller != nil {
 			better = s.Smaller(ctx, it.PresetID, u.file.Size, held)
+			why.Why = "replaced by a smaller copy of the same quality"
 		}
 		same := false
 		if lp, ok := b.(storage.LocalPather); ok {
@@ -797,7 +804,7 @@ func (s *Service) place(ctx context.Context, q *queueRow, it *item, b storage.Ba
 	var later []int64
 	for _, e := range old {
 		if e.Key == destKey {
-			if err := s.Files.Trash(ctx, e.ID, "upgraded"); err != nil && !errors.Is(err, mediafiles.ErrNoFile) {
+			if err := s.Files.Remove(ctx, e.ID, why); err != nil && !errors.Is(err, mediafiles.ErrNoFile) {
 				return res, fmt.Errorf("could not move the old copy out of the way: %w", err)
 			}
 		} else {
@@ -836,7 +843,7 @@ func (s *Service) place(ctx context.Context, q *queueRow, it *item, b storage.Ba
 	}
 
 	for _, id := range later {
-		if err := s.Files.Trash(ctx, id, "upgraded"); err != nil && !errors.Is(err, mediafiles.ErrNoFile) {
+		if err := s.Files.Remove(ctx, id, why); err != nil && !errors.Is(err, mediafiles.ErrNoFile) {
 			s.Log.Warn("could not retire the old copy", "file", id, "err", err)
 		}
 	}

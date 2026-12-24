@@ -75,6 +75,7 @@ type Engine struct {
 	limits   map[int64]*bucket
 	itemLock map[int64]*sync.Mutex
 	memory   map[string]remembered
+	speeds   speedBook
 }
 
 type cachedIndexer struct {

@@ -9,6 +9,7 @@ import { useLive } from '@/lib/live'
 import { useMe, useRefreshStatus } from '@/lib/session'
 import { useTheme, type ThemeMode } from '@/lib/theme'
 import { nav, type NavItem } from '@/routes'
+import { DownloadCount } from '@/shell/DownloadCount'
 import { SideSearch } from '@/shell/SideSearch'
 import { Badge, Card, IconButton, cx } from '@/ui/kit'
 import { Drawer } from '@/ui/overlay'
@@ -58,6 +59,7 @@ function NavList({ onNavigate }: { onNavigate?: () => void }) {
                     >
                       <item.icon className="size-[18px]" />
                       {item.label}
+                      {item.to === '/activity' && <DownloadCount />}
                     </NavLink>
                   )}
                 </li>
