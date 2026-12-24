@@ -2,13 +2,15 @@ package api
 
 import (
 	"net/http"
+	"time"
 
 	"github.com/usersaynoso/marrow/internal/auth"
+	"github.com/usersaynoso/marrow/internal/db"
 )
 
 // itemRoutes are the extras a title's own page needs beyond the title itself.
 func (s *Server) itemRoutes() {
-	// What is on its way for one title. The queue itself is for editors, but
+	// What is on its way for one title, and what failed in the last day. The queue itself is for editors, but
 	// anyone who can open a title may see how far along it is. The reason a
 	// download is stuck can name folders on the server, so only editors get it.
 	s.handle("GET /api/v1/library/{id}/downloads", auth.RoleViewer, func(w http.ResponseWriter, r *http.Request) error {
@@ -23,10 +25,11 @@ func (s *Server) itemRoutes() {
 			return errNotFound
 		}
 		// Anything stuck comes first: it is what a person can do something about.
-		rows, err := s.DB.Rows(ctx, `SELECT id, episode_ids, release_title, size_bytes, status, paused, progress,
+		// Failures come last, so that a run of them never hides its replacement.
+		rows, err := s.DB.Rows(ctx, `SELECT id, episode_ids, release_title, size_bytes, status, paused, progress, updated_at,
 			CASE WHEN error <> '' THEN error ELSE quarantine_reason END AS reason
-			FROM queue_items WHERE media_item_id = ? AND status NOT IN ('imported', 'failed')
-			ORDER BY status = 'quarantined' DESC, added_at, id`, id)
+			FROM queue_items WHERE media_item_id = ? AND status <> 'imported' AND (status <> 'failed' OR updated_at > ?)
+			ORDER BY CASE status WHEN 'quarantined' THEN 0 WHEN 'failed' THEN 2 ELSE 1 END, CASE WHEN status = 'failed' THEN -updated_at ELSE added_at END, id`, id, db.Now()-int64((24*time.Hour).Seconds()))
 		if err != nil {
 			return err
 		}

@@ -28,16 +28,22 @@ async function serve(page: Page, detail: object, downloads: object[] = [], neigh
   await page.route('**/api/v1/library/1/downloads', (r) => r.fulfill({ json: downloads }))
   await page.route('**/api/v1/library/1/neighbours', (r) => r.fulfill({ json: neighbours }))
 }
+/** Opens the title. Software-drawn glass can make a first load slow, so only that is given longer. */
+async function open(page: Page) {
+  await page.goto('/library/1')
+  await expect(page.getByRole('heading', { level: 1, name: 'A Series' })).toBeVisible({ timeout: 20_000 })
+}
 const row = (page: Page, title: string) => page.getByRole('listitem').filter({ has: page.getByRole('button', { name: title }) })
 
 test('a series page shows its facts, its downloads and its episodes', async ({ page }) => {
   const queue = [
     { id: 5, episode_ids: [202], release_title: 'A.Series.S02E02', size_bytes: 1024 ** 3, status: 'downloading', paused: false, progress: 0.427, reason: '' },
     { id: 6, episode_ids: [102], release_title: 'A.Series.S01E02', size_bytes: 1024 ** 3, status: 'quarantined', paused: false, progress: 1, reason: 'Probably a sample.' },
+    { id: 7, episode_ids: [203], release_title: 'A.Series.S02E03', size_bytes: 1024 ** 3, status: 'failed', paused: false, progress: 0.5, reason: 'Nobody to download from.', updated_at: Math.floor(Date.now() / 1000) - 7300 },
   ]
   await serve(page, series(), queue)
   await page.route('**/api/v1/events', (r) => r.fulfill({ contentType: 'text/event-stream', body: `event: queue\ndata: ${JSON.stringify({ op: 'progress', id: 5, item: 1, speed: 5 * 1024 ** 2, eta: 720 })}\n\n` }))
-  await page.goto('/library/1')
+  await open(page)
 
   // The header.
   await expect(page.getByText('Original title: Une série')).toBeVisible()
@@ -46,7 +52,7 @@ test('a series page shows its facts, its downloads and its episodes', async ({ p
   await expect(page.getByText(/^S02E04, the /)).toBeVisible()
   await expect(page.getByText(/^S02E03, the /)).toBeVisible()
   await expect(page.getByText('/tv/A Series (2020)', { exact: true })).toBeVisible()
-  await expect(page.getByText('2h ago')).toBeVisible()
+  await expect(page.getByText('2h ago', { exact: true })).toBeVisible()
   await expect(page.getByText('2.00 GB', { exact: true })).toBeVisible() // the shared file is counted once
   for (const [name, url] of [['TMDB', 'https://www.themoviedb.org/tv/11'], ['IMDb', 'https://www.imdb.com/title/tt0033/'], ['TVDB', 'https://www.thetvdb.com/dereferrer/series/22']]) {
     const link = page.getByRole('link', { name })
@@ -61,6 +67,10 @@ test('a series page shows its facts, its downloads and its episodes', async ({ p
   await expect(page.getByText('Probably a sample.')).toBeVisible()
   await expect(page.getByRole('link', { name: 'Open Activity' })).toBeVisible()
   await expect(row(page, 'Episode 202').getByText('Downloading 42%')).toBeVisible()
+  // One that failed says so, and leaves its episode wanted.
+  await expect(page.getByText('Failed', { exact: true })).toBeVisible()
+  await expect(page.getByText('Nobody to download from.')).toBeVisible()
+  await expect(page.getByText('1.00 GB · 2h ago')).toBeVisible()
   await expect(row(page, 'Episode 203').getByText('Wanted')).toBeVisible()
 
   // Only the episode that is neither here nor on its way is searched for.
@@ -110,14 +120,19 @@ test('a title page answers to E, M and R, but not while typing', async ({ page }
     return r.fulfill({ json: detail })
   })
   await page.route('**/api/v1/library/1/refresh', (r) => (asked.push('refresh'), r.fulfill({ json: detail })))
-  await page.goto('/library/1')
+  await open(page)
   await expect(page.getByRole('heading', { level: 1, name: 'A Series' })).toBeVisible()
 
   await page.keyboard.press('m')
   await expect(page.getByText('Marrow is not looking for this.')).toBeVisible()
+  // The notice can take it back.
+  await page.getByRole('button', { name: 'Undo' }).click()
+  await expect(page.getByText('Marrow is not looking for this.')).toHaveCount(0)
+  expect(asked.splice(0)).toEqual(['patch', 'patch'])
+  expect(detail.item.monitored).toBe(true)
   await page.keyboard.press('r')
   await expect(page.getByText('Metadata refreshed')).toBeVisible()
-  expect(asked).toEqual(['patch', 'refresh'])
+  expect(asked).toEqual(['refresh'])
 
   // Typing, a held modifier and an open window all come first.
   await page.getByRole('searchbox', { name: 'Search films and series' }).pressSequentially('mre')
@@ -129,7 +144,36 @@ test('a title page answers to E, M and R, but not while typing', async ({ page }
   await page.keyboard.press('m')
   await page.keyboard.press('Escape')
   await expect(drawer).toHaveCount(0)
-  expect(asked).toEqual(['patch', 'refresh'])
+  expect(asked).toEqual(['refresh'])
+})
+
+test('keyboard shortcuts can be switched off in Settings', async ({ page }) => {
+  await serve(page, series())
+  await open(page)
+  const edit = page.getByRole('button', { name: 'Edit', exact: true })
+  await expect(edit).toHaveAttribute('title', 'Edit (E)')
+  await expect(edit).toHaveAttribute('aria-keyshortcuts', 'e')
+  await page.getByRole('link', { name: 'Turn them off in Settings' }).click()
+  const toggle = page.getByRole('switch', { name: /Keyboard shortcuts/ })
+  await expect(toggle).toHaveAttribute('aria-checked', 'true')
+  await toggle.click()
+  await expect(toggle).toHaveAttribute('aria-checked', 'false')
+
+  // Kept after a reload, with no mention of the keys and nothing listening.
+  await open(page)
+  await expect(page.getByText('Keyboard shortcuts are off.')).toBeVisible()
+  await expect(edit).toHaveAttribute('title', 'Edit')
+  await expect(edit).not.toHaveAttribute('aria-keyshortcuts')
+  await page.keyboard.press('e')
+  await page.waitForTimeout(300)
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+
+  await page.getByRole('link', { name: 'Turn them on in Settings' }).click()
+  await toggle.click()
+  await open(page)
+  await expect(edit).toBeVisible()
+  await page.keyboard.press('e')
+  await expect(page.getByRole('dialog', { name: 'Edit A Series' })).toBeVisible()
 })
 
 test('arrows step to the titles either side, and each opens afresh', async ({ page }) => {
@@ -140,7 +184,7 @@ test('arrows step to the titles either side, and each opens afresh', async ({ pa
   await page.route('**/api/v1/library/2/links', (r) => r.fulfill({ json: [] }))
   await page.route('**/api/v1/library/2/downloads', (r) => r.fulfill({ json: [] }))
   await page.route('**/api/v1/library/2/neighbours', (r) => r.fulfill({ json: { previous: { id: 1, title: 'A Series' }, next: null } }))
-  await page.goto('/library/1')
+  await open(page)
   await page.getByRole('button', { name: 'Collapse all' }).or(page.getByRole('button', { name: 'Expand all' })).click()
   await expect(page.getByRole('button', { name: 'Collapse all' })).toBeVisible()
   await expect(page.getByRole('link', { name: /^Previous series/ })).toHaveCount(0)

@@ -6,6 +6,7 @@ import { Link, useNavigate, useParams } from 'react-router'
 import { api, errorMessage } from '@/lib/api'
 import { fmtAgo, fmtBytes, fmtDateTime, fmtDuration, fmtIsoDate } from '@/lib/format'
 import { useMe } from '@/lib/session'
+import { useShortcuts, useShortcutsEnabled } from '@/lib/shortcuts'
 import { monitorModeNames, orderingNames, sourceNames, type Episode, type ItemDetail, type MediaFile, type Season } from '@/lib/types'
 import { Badge, Button, Checkbox, Empty, Field, IconButton, Panel, Section, Select, Spinner, Toggle, cx } from '@/ui/kit'
 import { PageTitle } from '@/ui/title'
@@ -15,7 +16,6 @@ import { notify } from '@/ui/toast'
 
 import { DownloadBadge, Downloads, downloadsByEpisode, useDownloads, type TitleDownload } from './title/downloads'
 import { airings, CopyButton, EpisodeDetail, episodeCode, Fact, FileOrigin, fileSummary, folderOf, languageOf, OutsideLinks, sizeOf } from './title/facts'
-import { useShortcuts } from './title/shortcuts'
 
 /** Extra controls other features hang off an item (search, play, subtitles). */
 export type ItemSlots = {
@@ -326,12 +326,14 @@ function TitlePage({ id }: { id: number }) {
     onError: (e) => notify.error(errorMessage(e)),
   })
 
+  // The button may be scrolled out of sight when a key is pressed, so a key press says what it did and can be undone.
   const toggleMonitored = (say?: boolean) => {
     if (!q.data || patch.isPending) return
     const on = !q.data.item.monitored
-    patch.mutate({ monitored: on }, { onSuccess: () => say && notify.success(on ? 'Monitored' : 'No longer monitored') })
+    patch.mutate({ monitored: on }, { onSuccess: () => say && notify.success(on ? 'Monitored' : 'No longer monitored', undefined, { label: 'Undo', onAction: () => patch.mutate({ monitored: !on }) }) })
   }
-  // The button may be scrolled out of sight when a key is pressed, so that says what it did.
+  const shortcuts = useShortcutsEnabled()
+  const hint = (key: string) => (shortcuts ? ` (${key})` : '')
   useShortcuts({ e: () => setEditing(true), m: () => toggleMonitored(true), r: () => !reload.isPending && reload.mutate() }, canEdit && !!q.data)
 
   if (q.isLoading) {
@@ -423,13 +425,13 @@ function TitlePage({ id }: { id: number }) {
               {itemSlots.actions?.(d)}
               {canEdit && (
                 <>
-                  <Button icon={it.monitored ? <Bookmark className="fill-current" /> : <BookmarkX />} title={it.monitored ? 'Stop monitoring (M)' : 'Start monitoring (M)'} aria-keyshortcuts="m" onClick={() => toggleMonitored()}>
+                  <Button icon={it.monitored ? <Bookmark className="fill-current" /> : <BookmarkX />} title={(it.monitored ? 'Stop monitoring' : 'Start monitoring') + hint('M')} aria-keyshortcuts={shortcuts ? 'm' : undefined} onClick={() => toggleMonitored()}>
                     {it.monitored ? 'Monitored' : 'Not monitored'}
                   </Button>
-                  <Button icon={<Settings2 />} title="Edit (E)" aria-keyshortcuts="e" onClick={() => setEditing(true)}>
+                  <Button icon={<Settings2 />} title={`Edit${hint('E')}`} aria-keyshortcuts={shortcuts ? 'e' : undefined} onClick={() => setEditing(true)}>
                     Edit
                   </Button>
-                  <IconButton label="Refresh metadata" title="Refresh metadata (R)" aria-keyshortcuts="r" onClick={() => reload.mutate()} disabled={reload.isPending}>
+                  <IconButton label="Refresh metadata" title={`Refresh metadata${hint('R')}`} aria-keyshortcuts={shortcuts ? 'r' : undefined} onClick={() => reload.mutate()} disabled={reload.isPending}>
                     <RefreshCw className={cx(reload.isPending && 'animate-spin')} />
                   </IconButton>
                   <IconButton label="Remove from library" onClick={() => setDeleting(true)}>
@@ -467,7 +469,16 @@ function TitlePage({ id }: { id: number }) {
 
       {canEdit && (
         <p className="mb-4 text-xs text-muted pointer-coarse:hidden">
-          Keyboard shortcuts: <Key>E</Key> to edit, <Key>M</Key> to monitor or stop, <Key>R</Key> to refresh.
+          {shortcuts ? (
+            <>
+              Keyboard shortcuts: <Key>E</Key> to edit, <Key>M</Key> to monitor or stop, <Key>R</Key> to refresh.
+            </>
+          ) : (
+            'Keyboard shortcuts are off.'
+          )}{' '}
+          <Link to="/settings/account" className="underline hover:text-ink">
+            {shortcuts ? 'Turn them off in Settings' : 'Turn them on in Settings'}
+          </Link>
         </p>
       )}
 
