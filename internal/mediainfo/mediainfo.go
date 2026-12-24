@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"os"
 	"os/exec"
 	"strconv"
 	"strings"
@@ -80,11 +81,14 @@ type probeDoc struct {
 	} `json:"streams"`
 }
 
-// Probe reads a file (a path or a URL ffprobe can open).
-func Probe(ctx context.Context, ffprobe, src string) (*Info, error) {
+// Probe reads a file (a path or a URL ffprobe can open). opts are extra
+// ffprobe options for how to open it.
+func Probe(ctx context.Context, ffprobe, src string, opts ...string) (*Info, error) {
 	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, ffprobe, "-v", "error", "-print_format", "json", "-show_format", "-show_streams", src)
+	args := append([]string{"-v", "error", "-print_format", "json", "-show_format", "-show_streams"}, opts...)
+	cmd := exec.CommandContext(ctx, ffprobe, append(args, src)...)
+	cmd.Env = Env()
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
@@ -105,6 +109,10 @@ func Probe(ctx context.Context, ffprobe, src string) (*Info, error) {
 	}
 	return parse(out)
 }
+
+// Env is the environment for ffmpeg and ffprobe. The only addresses they are
+// given are this server's own, which a system-wide proxy could not reach.
+func Env() []string { return append(os.Environ(), "no_proxy=*") }
 
 func firstLine(s string) string {
 	s = strings.TrimSpace(s)

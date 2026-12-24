@@ -2,6 +2,7 @@ package watch
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -102,6 +103,34 @@ func isVideo(name string) bool {
 	return videoExts[strings.ToLower(path.Ext(b))] && !skipWords.MatchString(b)
 }
 
+// severalEpisodes is a file holding more than one: S01E01E02, S01E01-03.
+var severalEpisodes = regexp.MustCompile(`(?i)s(\d+)[ ._-]?(e\d+(?:[ ._-]?e\d+|-e?\d{1,2}\b)+)`)
+var episodePart = regexp.MustCompile(`(-?)[ ._e-]*(\d+)`)
+
+func amongSeveral(name string, season, episode int) bool {
+	m := severalEpisodes.FindStringSubmatch(name)
+	if m == nil {
+		return false
+	}
+	if s, _ := strconv.Atoi(m[1]); s != season {
+		return false
+	}
+	prev := episode + 1
+	for _, p := range episodePart.FindAllStringSubmatch(strings.ToLower(m[2]), -1) {
+		n, _ := strconv.Atoi(p[2])
+		if n == episode || (p[1] == "-" && prev < episode && episode < n) {
+			return true
+		}
+		prev = n
+	}
+	return false
+}
+
+// anyEpisode is a name that says which episode it is, whichever that may be.
+var anyEpisode = regexp.MustCompile(`(?i)(s\d+[ ._-]?e\d+|(^|\D)\d{1,2}x\d{1,3}(\D|$))`)
+
+func namesEpisode(name string) bool { return anyEpisode.MatchString(baseName(name)) }
+
 func episodeMatch(name string, season, episode int) bool {
 	if season < 0 || episode < 0 {
 		return false
@@ -113,7 +142,7 @@ func episodeMatch(name string, season, episode int) bool {
 			return true
 		}
 	}
-	return false
+	return amongSeveral(b, season, episode)
 }
 
 type candidate struct {
@@ -140,6 +169,47 @@ func pick(files []candidate, season, episode int) (candidate, bool) {
 	}
 	return best, found
 }
+
+// choose picks the video as pick does, but never a different episode from the
+// one asked for. When it cannot tell which file is that episode it chooses
+// none, and says so in st with the names there are, so that somebody can
+// choose for it (see Service.Choose).
+func (t *Target) choose(st *state, files []candidate) (candidate, bool) {
+	var names []string
+	for _, f := range files {
+		if isVideo(f.name) {
+			names = append(names, baseName(f.name))
+		}
+	}
+	slices.Sort(names)
+	if by := t.svc.chosenFile(t.key); by != "" {
+		for _, f := range files {
+			if isVideo(f.name) && baseName(f.name) == by {
+				st.byHand, st.files = true, names
+				return f, true
+			}
+		}
+	}
+	c, ok := pick(files, t.key.season, t.key.episode)
+	if !ok || t.key.season < 0 || t.key.episode < 0 || episodeMatch(c.name, t.key.season, t.key.episode) {
+		return c, ok
+	}
+	// A download for one episode often has a name that says nothing, and
+	// its biggest video is the one. It is another matter in a pack, or when
+	// the biggest is plainly some other episode.
+	if st.pack || (len(names) > 1 && namesEpisode(c.name)) {
+		t.cannotTell(st, names)
+		return candidate{}, false
+	}
+	return c, true
+}
+
+func (t *Target) cannotTell(st *state, names []string) {
+	st.unsure, st.files = true, names
+	st.reason = "Marrow could not tell which file in this download is " + t.key.episodeName() + "."
+}
+
+func (k key) episodeName() string { return fmt.Sprintf("S%02dE%02d", k.season, k.episode) }
 
 // sniffVideo says what kind of video a file's first bytes make it (".mkv",
 // ".mp4", ".avi", ".ts"), for releases whose files have random names.
@@ -283,7 +353,7 @@ func videosUnder(root string) []candidate {
 
 // findFinished finds the video in a finished download: the path itself
 // when it is a file, otherwise the best video beneath it.
-func findFinished(p string, season, episode int) (file, name string) {
+func (t *Target) findFinished(st *state, p string) (file, name string) {
 	real, err := filepath.EvalSymlinks(p)
 	if err != nil {
 		return "", ""
@@ -291,7 +361,7 @@ func findFinished(p string, season, episode int) (file, name string) {
 	if isFile(real) {
 		return real, filepath.Base(real)
 	}
-	if c, ok := pick(videosUnder(real), season, episode); ok {
+	if c, ok := t.choose(st, videosUnder(real)); ok {
 		return c.name, filepath.Base(c.name)
 	}
 	return "", ""

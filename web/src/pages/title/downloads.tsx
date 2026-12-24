@@ -2,7 +2,7 @@
 // each episode for its row. Anyone who can open the title can see it.
 
 import { useQuery } from '@tanstack/react-query'
-import { useCallback, useState } from 'react'
+import { useCallback, useState, type ReactNode } from 'react'
 import { Link } from 'react-router'
 
 import { api } from '@/lib/api'
@@ -84,7 +84,7 @@ function covers(q: TitleDownload, d: ItemDetail): string {
   return `${ids.size} episodes`
 }
 
-export function Downloads({ d, list }: { d: ItemDetail; list: TitleDownload[] | undefined }) {
+export function Downloads({ d, list, actions }: { d: ItemDetail; list: TitleDownload[] | undefined; actions?: (download: number) => ReactNode }) {
   const { can } = useMe()
   const id = d.item.id
   const [all, setAll] = useState(false)
@@ -128,6 +128,7 @@ export function Downloads({ d, list }: { d: ItemDetail; list: TitleDownload[] | 
                 <p className="min-w-0 flex-1 truncate font-mono text-xs text-muted" title={q.release_title}>
                   {q.release_title}
                 </p>
+                {actions?.(q.id)}
                 <Badge tone={s.tone}>{s.name}</Badge>
               </div>
               {arriving(q) && (

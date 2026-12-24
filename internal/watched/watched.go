@@ -309,12 +309,22 @@ func (s *Service) SavePosition(ctx context.Context, userID, fileID int64, second
 	if !found {
 		return ErrNotFound
 	}
+	return s.save(ctx, userID, refs, fileID, seconds, duration, ended)
+}
+
+// SaveItemPosition is SavePosition for a film or episode that has no file in
+// the library yet: a download being watched before it has finished.
+func (s *Service) SaveItemPosition(ctx context.Context, userID int64, ref Ref, seconds, duration float64, ended bool) error {
+	return s.save(ctx, userID, []Ref{ref}, 0, seconds, duration, ended)
+}
+
+func (s *Service) save(ctx context.Context, userID int64, refs []Ref, fileID int64, seconds, duration float64, ended bool) error {
 	if duration > 0 {
 		seconds = math.Min(seconds, duration)
 	}
 	now := db.Now()
 	finished := ended || (duration > 0 && seconds >= duration*finishedPart)
-	_, err = s.each(ctx, userID, refs, func(tx *sql.Tx, i int) (bool, error) {
+	_, err := s.each(ctx, userID, refs, func(tx *sql.Tx, i int) (bool, error) {
 		ref := refs[i]
 		switch {
 		case finished:
@@ -335,7 +345,7 @@ func (s *Service) SavePosition(ctx context.Context, userID, fileID int64, second
 		}
 		_, err := tx.ExecContext(ctx, `INSERT INTO play_positions (user_id, media_item_id, episode_id, media_file_id, position_seconds, duration_seconds, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT (user_id, media_item_id, COALESCE(episode_id, 0)) DO UPDATE SET media_file_id = excluded.media_file_id, position_seconds = excluded.position_seconds, duration_seconds = excluded.duration_seconds, updated_at = excluded.updated_at`,
-			userID, ref.ItemID, null(ref.EpisodeID), fileID, seconds, duration, now)
+			userID, ref.ItemID, null(ref.EpisodeID), null(fileID), seconds, duration, now)
 		return false, err
 	})
 	return err

@@ -23,6 +23,8 @@ export type ItemSlots = {
   episodeActions?: (d: ItemDetail, e: Episode) => ReactNode
   seasonActions?: (d: ItemDetail, s: Season) => ReactNode
   fileActions?: (d: ItemDetail, f: ItemDetail['files'][number]) => ReactNode
+  /** Beside one of the title's downloads, by its id in the queue. */
+  downloadActions?: (d: ItemDetail, download: number) => ReactNode
   below?: (d: ItemDetail) => ReactNode
 }
 export const itemSlots: ItemSlots = {}
@@ -445,7 +447,7 @@ function TitlePage({ id }: { id: number }) {
         </div>
       </div>
 
-      <Downloads d={d} list={downloads} />
+      <Downloads d={d} list={downloads} actions={(q) => itemSlots.downloadActions?.(d, q)} />
 
       {itemSlots.below?.(d)}
 

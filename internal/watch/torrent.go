@@ -39,7 +39,10 @@ func (t *Target) loadTorrent(ctx context.Context, st *state, row *Row, cl *Clien
 		for _, f := range tw.Files {
 			cands = append(cands, candidate{name: f.Name, size: f.Size, n: f.Index})
 		}
-		chosen, ok := pick(cands, t.key.season, t.key.episode)
+		chosen, ok := t.choose(st, cands)
+		if st.unsure {
+			return nil
+		}
 		if !ok {
 			return errf(404, "That download has no video file.")
 		}

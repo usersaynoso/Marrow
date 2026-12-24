@@ -67,6 +67,17 @@ func TestWatchedIsPerPerson(t *testing.T) {
 	if s := in(ann, 1); len(s.Positions) != 1 || s.Positions[0].Position != 2472.5 {
 		t.Errorf("own position: %+v", s)
 	}
+	// Watched while it was still downloading: kept against the episode, with no
+	// file, and picked up by the library copy.
+	put(ann, "/library/2/position", map[string]any{"episode_id": 2, "position": 700, "duration": 3000}, 204)
+	if p := position(ann, 3); p.Position == nil || *p.Position != 700 {
+		t.Errorf("position kept before the import: %+v", p)
+	}
+	put(ann, "/library/2/position", map[string]any{"episode_id": 2, "position": 0, "duration": 3000}, 204)
+	put(ann, "/library/2/position", map[string]any{"position": 700}, 404)                  // a series needs an episode
+	put(ann, "/library/1/position", map[string]any{"episode_id": 2, "position": 700}, 404) // of that series
+	put(ann, "/library/99/position", map[string]any{"position": 700}, 404)
+	put(ann, "/library/1/position", map[string]any{"position": -1}, 400)
 	if s := in(ann, 2); len(s.Watched) != 1 || *s.Watched[0].EpisodeID != 1 {
 		t.Errorf("own mark: %+v", s)
 	}

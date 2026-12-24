@@ -50,7 +50,7 @@ func (t *Target) loadUsenet(ctx context.Context, st *state, row *Row, cl *Client
 			return nil
 		}
 		if job != nil {
-			if p, name := findFinished(local(job.FinalDir, cl), t.key.season, t.key.episode); p != "" {
+			if p, name := t.findFinished(st, local(job.FinalDir, cl)); p != "" {
 				st.path, st.name = p, name
 				st.complete, st.growing, st.progress = true, true, 1
 				return nil
@@ -71,7 +71,7 @@ func (t *Target) loadUsenet(ctx context.Context, st *state, row *Row, cl *Client
 	if st.path == "" || st.directWrite {
 		t.findDirectWrite(st, job, dest)
 	}
-	if st.path == "" {
+	if st.path == "" && !st.unsure {
 		t.findUnpack(st, job, dest, local(job.FinalDir, cl), cl)
 	}
 	st.volumes = nil
@@ -119,8 +119,16 @@ func (t *Target) findDirectWrite(st *state, job *download.UsenetJob, dest string
 		for i, f := range job.Files {
 			cands = append(cands, candidate{name: f.Name, size: f.Size, n: i})
 		}
-		chosen, ok := pick(cands, t.key.season, t.key.episode)
+		chosen, ok := t.choose(st, cands)
 		name := chosen.name
+		if st.unsure {
+			// NZBGet's list leaves out the files it has finished.
+			if p := t.finishedEpisode(job, dest); p != "" {
+				st.path, st.name = p, filepath.Base(p)
+				st.complete, st.unsure, st.files, st.reason = true, false, nil, ""
+			}
+			return
+		}
 		if !ok && isDir(dest) {
 			chosen, name, ok = t.sniffObfuscated(st, job, dest)
 		}
@@ -172,6 +180,25 @@ func (t *Target) findDirectWrite(st *state, job *download.UsenetJob, dest string
 	}
 }
 
+// finishedEpisode finds the episode asked for among the files NZBGet has
+// already written and named, in a job that is still going.
+func (t *Target) finishedEpisode(job *download.UsenetJob, dest string) string {
+	entries, err := os.ReadDir(dest)
+	if err != nil {
+		return ""
+	}
+	for _, e := range entries {
+		coming := slices.ContainsFunc(job.Files, func(f download.UsenetFile) bool { return f.Name == e.Name() })
+		if coming || !isVideo(e.Name()) || !episodeMatch(e.Name(), t.key.season, t.key.episode) {
+			continue
+		}
+		if p, err := safeJoin(dest, e.Name()); err == nil && isFile(p) {
+			return p
+		}
+	}
+	return ""
+}
+
 // sniffObfuscated handles releases whose files have random names and no
 // extension: it looks inside the biggest few (not par2 or RAR) for the
 // first bytes of a video.
@@ -199,6 +226,10 @@ func (t *Target) sniffObfuscated(st *state, job *download.UsenetJob, dest string
 				continue
 			}
 			if ext := sniffVideo(p); ext != "" {
+				if st.pack && t.key.season >= 0 {
+					t.cannotTell(st, nil) // random names: it could be any of them
+					return candidate{}, "", false
+				}
 				// A name a player can read: the job's, with the kind
 				// of video the bytes say it is.
 				name := st.jobName
@@ -239,7 +270,18 @@ func (t *Target) findUnpack(st *state, job *download.UsenetJob, dest, finalDir s
 			found = append(found, videosUnder(root)...)
 		}
 	}
-	if c, ok := pick(found, t.key.season, t.key.episode); ok {
+	c, ok := t.choose(st, found)
+	if st.unsure && slices.ContainsFunc(found, func(f candidate) bool { return namesEpisode(f.name) }) {
+		// The files say which episodes they are, and this one is not
+		// among them so far.
+		st.unsure, st.files = false, nil
+		st.reason = "NZBGet has not unpacked " + t.key.episodeName() + " yet."
+		return
+	}
+	if st.unsure {
+		return
+	}
+	if ok {
 		st.path, st.name, st.reason = c.name, filepath.Base(c.name), ""
 		return
 	}

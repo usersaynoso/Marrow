@@ -3,6 +3,7 @@ import { ArrowDownToLine, ArrowUpToLine, Download, Eraser, Pause, Play, RefreshC
 import { useCallback, useState } from 'react'
 import { useSearchParams } from 'react-router'
 
+import { WatchButton } from '@/features/watch'
 import { api, errorMessage } from '@/lib/api'
 import { fmtBytes, fmtDateTime, fmtDuration } from '@/lib/format'
 import { onItsWay, queueState, useQueue, type QueueState } from '@/lib/queue'
@@ -342,6 +343,7 @@ function Queue() {
                     )}
                   </td>
                   <td className="whitespace-nowrap text-right">
+                    <WatchButton row={row} />
                     {importable(row) && (
                       <>
                         <IconButton label="Try the import again" disabled={retry.isPending} onClick={() => retry.mutate({ id: row.id, force: false })}>
