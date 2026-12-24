@@ -15,6 +15,13 @@ function long(d: Date, weekday: boolean): string {
 /** Unix seconds as "the 15th of December 2026". */
 export const fmtDate = (unix: number | null | undefined) => (unix ? long(new Date(unix * 1000), false) : '')
 
+/** Unix seconds as "15 Dec 2026", for table columns. */
+export function fmtDateShort(unix: number | null | undefined): string {
+  if (!unix) return ''
+  const d = new Date(unix * 1000)
+  return `${d.getDate()} ${months[d.getMonth()].slice(0, 3)} ${d.getFullYear()}`
+}
+
 /** Unix seconds as "the 15th of December 2026 at 14:05". */
 export function fmtDateTime(unix: number | null | undefined): string {
   if (!unix) return ''

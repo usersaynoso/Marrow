@@ -24,7 +24,7 @@ export default defineConfig({
   webServer: { command: `node e2e/server.mjs ${port}`, url: `${baseURL}/healthz`, reuseExistingServer: false, timeout: 30_000 },
   projects: [
     { name: 'setup', testMatch: /setup\.spec\.ts/, use: { ...devices['Desktop Chrome'], launchOptions: { args: webgl } } },
-    { name: 'glass', testMatch: /(glass|pages)\.spec\.ts/, dependencies: ['setup'], use: { ...devices['Desktop Chrome'], launchOptions: { args: webgl }, storageState: adminState } },
+    { name: 'glass', testMatch: /(glass|pages|library)\.spec\.ts/, dependencies: ['setup'], use: { ...devices['Desktop Chrome'], launchOptions: { args: webgl }, storageState: adminState } },
     { name: 'no-webgl', testMatch: /fallback\.spec\.ts/, dependencies: ['setup'], use: { ...devices['Desktop Chrome'], launchOptions: { args: noWebgl } } },
   ],
 })

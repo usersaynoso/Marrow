@@ -313,7 +313,7 @@ export function Badge({ tone = 'neutral', children, className }: { tone?: Tone; 
 }
 
 /** A filter pill. The active one takes glass; the rest stay quiet. */
-export function Pill({ active, onClick, children }: { active: boolean; onClick: () => void; children: ReactNode }) {
+export function Pill({ active, onClick, children, disabled }: { active: boolean; onClick: () => void; children: ReactNode; disabled?: boolean }) {
   if (active) {
     return (
       <Button variant="primary" size="sm" onClick={onClick} aria-pressed>
@@ -322,7 +322,7 @@ export function Pill({ active, onClick, children }: { active: boolean; onClick: 
     )
   }
   return (
-    <button type="button" aria-pressed={false} onClick={onClick} className="inline-flex h-8 items-center gap-1.5 rounded-full border border-line px-3.5 text-[13px] font-medium text-muted transition-colors hover:text-ink">
+    <button type="button" aria-pressed={false} disabled={disabled} onClick={onClick} className="inline-flex h-8 items-center gap-1.5 rounded-full border border-line px-3.5 text-[13px] font-medium text-muted transition-colors enabled:hover:text-ink disabled:opacity-50">
       {children}
     </button>
   )
