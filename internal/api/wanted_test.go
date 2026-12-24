@@ -31,16 +31,6 @@ func (p wantedPage) titles() string {
 	return s
 }
 
-func (e *testEnv) insert(q string, args ...any) int64 {
-	e.t.Helper()
-	r, err := e.app.DB.Exec(q, args...)
-	if err != nil {
-		e.t.Fatalf("%s: %v", q, err)
-	}
-	id, _ := r.LastInsertId()
-	return id
-}
-
 func (e *testEnv) wantedFilm(title, date string, searched any) int64 {
 	return e.insert(`INSERT INTO media_items (media_type, title, sort_title, year, release_date, status, last_search_at, added_at, updated_at) VALUES ('movie', ?, lower(?), 2020, ?, 'wanted', ?, 1, 1)`, title, title, date, searched)
 }

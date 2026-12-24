@@ -18,6 +18,7 @@ var topicRole = map[string]auth.Role{
 	events.TopicMedia:   auth.RoleViewer,
 	events.TopicRequest: auth.RoleViewer,
 	events.TopicHealth:  auth.RoleViewer,
+	events.TopicWatched: auth.RoleViewer,
 	events.TopicTask:    auth.RoleEditor,
 	// Grab and failure notices name releases: editors and above.
 	events.TopicNotification: auth.RoleEditor,
@@ -79,6 +80,9 @@ func (s *Server) getEvents(w http.ResponseWriter, r *http.Request) error {
 		case ev, open := <-ch:
 			if !open {
 				return nil
+			}
+			if to, private := ev.Data.(events.Private); private && to.ForUser() != p.UserID {
+				continue
 			}
 			if allowed(ev.Topic) {
 				send(ev)

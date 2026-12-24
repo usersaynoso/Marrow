@@ -20,7 +20,9 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -184,6 +186,8 @@ type session struct {
 	id      string
 	key     string // file and audio track
 	dir     string
+	start   float64 // where in the file it begins, in seconds
+	lead    float64 // see firstTime
 	cmd     *exec.Cmd
 	cancel  context.CancelFunc
 	release func()
@@ -212,56 +216,72 @@ const maxSessions = 4
 // audio is the stream index of the audio track to include, or -1 for the
 // first one.
 func (s *Service) HLSStart(ctx context.Context, fileID int64, audio int) (string, error) {
+	id, _, err := s.HLSStartAt(ctx, fileID, audio, 0)
+	return id, err
+}
+
+// HLSStartAt is HLSStart from part-way through: playback can begin at the
+// given time, in seconds, without waiting for what comes before it. It also
+// returns where the session really begins, at or a little before that time.
+// Nothing earlier can be played from it, though its playlist still counts
+// from the beginning of the file.
+func (s *Service) HLSStartAt(ctx context.Context, fileID int64, audio int, at float64) (string, float64, error) {
 	l, err := s.Files.Locate(ctx, fileID)
 	if err != nil {
-		return "", err
+		return "", 0, err
 	}
 	info, err := s.probe(ctx, l)
 	if err != nil {
-		return "", err
+		return "", 0, err
 	}
 	if info.Video.MIME() == "" {
-		return "", fmt.Errorf("no browser can decode %s video", info.Video.Codec)
+		return "", 0, fmt.Errorf("no browser can decode %s video", info.Video.Codec)
 	}
-	audioIdx := -1
+	audioIdx, audioCodec := -1, ""
 	for _, a := range info.Audio {
 		if (audio < 0 || a.Index == audio) && a.MIME() != "" {
-			audioIdx = a.Index
+			audioIdx, audioCodec = a.Index, a.Codec
 			break
 		}
 	}
 	if audio >= 0 && audioIdx < 0 {
-		return "", errors.New("that audio track cannot be played in a browser")
+		return "", 0, errors.New("that audio track cannot be played in a browser")
 	}
 	key := fmt.Sprintf("%d:%d:%d", fileID, l.Size, audioIdx)
+	if info.Duration > 0 {
+		at = min(at, info.Duration-10)
+	}
+	if !(at >= gapSeconds) { // so close to the beginning that skipping gains nothing
+		at = 0
+	}
 
 	s.mu.Lock()
 	if s.sessions == nil {
 		s.sessions = map[string]*session{}
 	}
 	for _, se := range s.sessions {
-		if se.key == key && (!se.finished() || se.err == nil) {
+		if se.key == key && (!se.finished() || se.err == nil) && se.covers(at) {
 			se.last = time.Now()
 			s.mu.Unlock()
-			return se.id, s.await(ctx, se)
+			return se.id, se.start, s.await(ctx, se)
 		}
 	}
 	s.mu.Unlock()
 
 	if _, err := exec.LookPath(s.FFmpeg); err != nil {
-		return "", ErrNoFFmpeg
+		return "", 0, ErrNoFFmpeg
 	}
 	raw := make([]byte, 12)
 	_, _ = rand.Read(raw)
 	id := hex.EncodeToString(raw)
 	dir := filepath.Join(s.CacheDir, id)
 	if err := os.MkdirAll(dir, 0o750); err != nil {
-		return "", err
+		return "", 0, err
 	}
 	src, release, err := s.Files.Source(ctx, fileID)
 	if err != nil {
 		_ = os.RemoveAll(dir)
-		return "", err
+		return "", 0, err
 	}
 
 	start := func(throttle bool) *session {
@@ -271,17 +291,34 @@ func (s *Service) HLSStart(ctx context.Context, fileID int64, audio int) (string
 			// few minutes' viewing does not download the whole film.
 			args = append(args, "-readrate", "4")
 		}
+		if at > 0 {
+			// The times stay those of the whole file. A transport stream has no
+			// index, and a seek in one can land a little late.
+			seek := at
+			if info.Container == "mpegts" {
+				seek = max(0, at-15)
+			}
+			args = append(args, "-ss", strconv.FormatFloat(seek, 'f', 3, 64), "-copyts", "-start_at_zero")
+		}
 		args = append(args, "-i", src, "-map", fmt.Sprintf("0:%d", info.Video.Index))
 		if audioIdx >= 0 {
 			args = append(args, "-map", fmt.Sprintf("0:%d", audioIdx))
 		}
 		args = append(args, "-c", "copy", "-sn", "-dn", "-map_metadata", "-1", "-map_chapters", "-1")
+		if info.Container == "mpegts" && audioIdx >= 0 && audioCodec == "aac" {
+			args = append(args, "-bsf:a", "aac_adtstoasc") // MP4 stores AAC without the headers a transport stream has
+		}
 		if info.Video.Codec == "hevc" {
 			args = append(args, "-tag:v", "hvc1") // the tag Safari insists on
 		}
 		args = append(args, "-f", "hls", "-hls_time", "6", "-hls_list_size", "0", "-hls_playlist_type", "event",
 			"-hls_segment_type", "fmp4", "-hls_fmp4_init_filename", "init.mp4", "-hls_flags", "independent_segments",
 			"-hls_segment_filename", filepath.Join(dir, "seg%05d.m4s"), filepath.Join(dir, "index.m3u8"))
+		if at > 0 {
+			// Put the times in the segments themselves. Left to itself ffmpeg
+			// notes the offset once in the header, which hls.js does not read.
+			args = slices.Insert(args, len(args)-1, "-hls_segment_options", "movflags=+frag_discont")
+		}
 		cctx, cancel := context.WithCancel(context.Background())
 		se := &session{id: id, key: key, dir: dir, cancel: cancel, release: release, done: make(chan struct{}), last: time.Now(), started: time.Now()}
 		se.cmd = exec.CommandContext(cctx, s.FFmpeg, args...)
@@ -310,18 +347,29 @@ func (s *Service) HLSStart(ctx context.Context, fileID int64, audio int) (string
 		se = start(false)
 		err = s.await(ctx, se)
 	}
+	if err == nil && at > 0 {
+		se.start, se.lead, err = s.firstTime(ctx, dir)
+		if err == nil && se.start > at+1 {
+			err = errors.New("the file could not be opened part-way")
+		}
+	}
 	if err != nil {
 		se.cancel()
 		<-se.done
 		release()
 		_ = os.RemoveAll(dir)
-		return "", err
+		if at > 0 && ctx.Err() == nil {
+			// Not every file can be opened part-way: begin at the beginning.
+			s.Log.Debug("playback could not start part-way", "file", fileID, "at", at, "err", err)
+			return s.HLSStartAt(ctx, fileID, audio, 0)
+		}
+		return "", 0, err
 	}
 	s.mu.Lock()
 	s.sessions[id] = se
 	s.evictLocked()
 	s.mu.Unlock()
-	return id, nil
+	return id, se.start, nil
 }
 
 func firstLine(s, fallback string) string {
@@ -386,6 +434,15 @@ func (s *Service) HLSServe(w http.ResponseWriter, r *http.Request, id, name stri
 	case strings.HasSuffix(name, ".m3u8"):
 		w.Header().Set("Content-Type", "application/vnd.apple.mpegurl")
 		w.Header().Set("Cache-Control", "no-store")
+		if se.start > 0 {
+			b, err := os.ReadFile(filepath.Join(se.dir, name))
+			if err != nil {
+				http.Error(w, "this playback session has ended", http.StatusGone)
+				return
+			}
+			_, _ = w.Write(withGap(b, se.start, se.lead))
+			return
+		}
 	case strings.HasSuffix(name, ".mp4"):
 		w.Header().Set("Content-Type", "video/mp4")
 		w.Header().Set("Cache-Control", "private, max-age=3600")

@@ -13,6 +13,7 @@ const refresh: Record<string, string[][]> = {
   queue: [['queue'], ['home'], ['item'], ['history'], ['blocklist']],
   task: [['tasks']],
   tunnel: [['tunnel']],
+  watched: [['watched'], ['continue']],
 }
 
 type Listener = (data: unknown) => void

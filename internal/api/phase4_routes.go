@@ -666,7 +666,26 @@ func (s *Server) playerRoutes() {
 		if row, found, _ := s.DB.Row(r.Context(), `SELECT e.season_number, e.episode_number, e.title FROM media_files f JOIN episodes e ON e.id = f.episode_id WHERE f.id = ?`, id); found {
 			episode = row
 		}
-		return ok(w, map[string]any{"playback": p, "subtitles": tracks, "episode": episode})
+		out := map[string]any{"playback": p, "subtitles": tracks, "episode": episode, "previous": nil, "next": nil}
+		if episode != nil {
+			prev, next, err := s.Player.Neighbours(r.Context(), id)
+			if err != nil {
+				return err
+			}
+			if prev != nil {
+				out["previous"] = prev
+			}
+			if next != nil {
+				out["next"] = next
+			}
+		}
+		var poster string
+		_ = s.DB.QueryRowContext(r.Context(), `SELECT poster_url FROM media_items WHERE id = ?`, p.ItemID).Scan(&poster)
+		out["poster_url"] = poster
+		if out["position"], err = s.positionIn(r, p.ItemID, id); err != nil {
+			return err
+		}
+		return ok(w, out)
 	})
 	s.handle("GET /api/v1/files/{id}/stream", auth.RoleViewer, func(w http.ResponseWriter, r *http.Request) error {
 		id, err := pathID(r, "id")
@@ -681,18 +700,19 @@ func (s *Server) playerRoutes() {
 			return err
 		}
 		var in struct {
-			Audio *int `json:"audio"`
+			Audio *int    `json:"audio"`
+			Start float64 `json:"start"` // where to begin, in seconds
 		}
 		_ = decode(r, &in)
 		audio := -1
 		if in.Audio != nil {
 			audio = *in.Audio
 		}
-		session, err := s.Player.HLSStart(r.Context(), id, audio)
+		session, start, err := s.Player.HLSStartAt(r.Context(), id, audio, in.Start)
 		if err != nil {
 			return playErr(err)
 		}
-		return ok(w, map[string]any{"session": session, "url": fmt.Sprintf("/api/v1/files/%d/hls/%s/index.m3u8", id, session)})
+		return ok(w, map[string]any{"session": session, "start": start, "reached": s.Player.HLSReached(session), "url": fmt.Sprintf("/api/v1/files/%d/hls/%s/index.m3u8", id, session)})
 	})
 	s.handle("GET /api/v1/files/{id}/hls/{session}/{name}", auth.RoleViewer, func(w http.ResponseWriter, r *http.Request) error {
 		s.Player.HLSServe(w, r, r.PathValue("session"), r.PathValue("name"))

@@ -15,6 +15,7 @@ import (
 	"github.com/usersaynoso/marrow/internal/scoring"
 	"github.com/usersaynoso/marrow/internal/storage"
 	"github.com/usersaynoso/marrow/internal/subtitles"
+	"github.com/usersaynoso/marrow/internal/watched"
 )
 
 // loopbackURL is the address this server can reach itself on. ffmpeg uses it
@@ -57,6 +58,7 @@ func (a *App) buildPhase4(ctx context.Context) error {
 	a.Player = &player.Service{Files: a.Files, Log: a.Log, FFmpeg: a.Cfg.FFmpegPath, FFprobe: a.Cfg.FFprobePath, CacheDir: a.Cfg.Sub("cache", "hls")}
 	a.Player.Close() // clear segments left behind by a crash
 	a.OnClose(a.Player.Close)
+	a.Watched = &watched.Service{DB: a.DB, Hub: a.Hub}
 
 	a.Importer = &importer.Service{DB: a.DB, Log: a.Log, Hub: a.Hub, Store: a.Store, Files: a.Files, Queue: a.Engine, Subs: a.Subs, FFprobe: a.Cfg.FFprobePath,
 		Tier: func(ctx context.Context, presetID int64, resolution int, source string) int {
