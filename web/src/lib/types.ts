@@ -46,7 +46,12 @@ export type LibraryRow = {
   added_at: number
   episode_count: number
   episode_have: number
+  /** Aired, and not here. Specials and episodes still to come are left out. */
+  episode_missing: number
   size_bytes: number
+  root_path: string
+  storage_backend_id: number | null
+  genres: string[]
 }
 
 export type ItemStatus = 'wanted' | 'downloading' | 'available' | 'partial' | 'unreleased'

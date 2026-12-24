@@ -5,24 +5,26 @@ import { Link } from 'react-router'
 
 import { api, errorMessage } from '@/lib/api'
 import { useMe } from '@/lib/session'
+import { shownStatus, type ShownStatus } from '@/lib/status'
 import { monitorModeNames, orderingNames, type Discovered, type ItemStatus, type LibraryOptions, type MediaType } from '@/lib/types'
 
 import { Badge, Button, ErrorNote, Field, Note, Select, Toggle, cx } from './kit'
 import { Advanced, Drawer } from './overlay'
 import { notify } from './toast'
 
-const statusTone = { available: 'good', partial: 'accent', downloading: 'accent', wanted: 'warn', unreleased: 'neutral' } as const
-const statusLabel: Record<ItemStatus, string> = { available: 'Available', partial: 'Partial', downloading: 'Downloading', wanted: 'Wanted', unreleased: 'Not released' }
+const statusTone = { unmonitored: 'neutral', available: 'good', partial: 'accent', downloading: 'accent', wanted: 'warn', unreleased: 'neutral' } as const
+const statusLabel: Record<ShownStatus, string> = { unmonitored: 'Unmonitored', available: 'Available', partial: 'Partial', downloading: 'Downloading', wanted: 'Wanted', unreleased: 'Not released' }
 
 /** A series that has finished and has nothing to fetch is "Ended", not "Not released": no more will come. */
-const label = (s: ItemStatus, ended?: boolean) => (ended && s === 'unreleased' ? 'Ended' : statusLabel[s])
+const label = (s: ShownStatus, ended?: boolean) => (ended && s === 'unreleased' ? 'Ended' : statusLabel[s])
 
-export function StatusBadge({ status, ended }: { status: ItemStatus | string; ended?: boolean }) {
-  const s = status as ItemStatus
+/** Pass `monitored` whenever it is known: an unmonitored title is never "Wanted" (see shownStatus). */
+export function StatusBadge({ status, monitored = true, ended }: { status: ItemStatus | string; monitored?: boolean; ended?: boolean }) {
+  const s = shownStatus({ status: status as ItemStatus, monitored })
   return <Badge tone={statusTone[s] ?? 'neutral'}>{label(s, ended) ?? status}</Badge>
 }
 
-const statusDot = { available: 'bg-good', partial: 'bg-accent', downloading: 'bg-accent', wanted: 'bg-warn', unreleased: 'bg-white/50' } as const
+const statusDot = { unmonitored: 'bg-white/50', available: 'bg-good', partial: 'bg-accent', downloading: 'bg-accent', wanted: 'bg-warn', unreleased: 'bg-white/50' } as const
 
 function PosterPill({ dot, children }: { dot: string; children: ReactNode }) {
   return (
@@ -35,7 +37,7 @@ function PosterPill({ dot, children }: { dot: string; children: ReactNode }) {
 
 /** A title's state, readable on top of any poster: its status, and whether Marrow is still looking after it. */
 export function PosterStatus({ status, monitored, ended }: { status: ItemStatus | string; monitored: boolean; ended?: boolean }) {
-  const s = status as ItemStatus
+  const s = shownStatus({ status: status as ItemStatus, monitored })
   return (
     <span className="flex flex-col items-start gap-1">
       {(monitored || s === 'available' || s === 'partial' || s === 'downloading' || (ended && s === 'unreleased')) && <PosterPill dot={statusDot[s] ?? 'bg-white/50'}>{label(s, ended) ?? status}</PosterPill>}

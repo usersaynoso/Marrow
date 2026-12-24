@@ -138,11 +138,20 @@ func (s *Server) listLibrary(w http.ResponseWriter, r *http.Request) error {
 	case "release":
 		order = "m.release_date DESC"
 	}
-	rows, err := s.DB.Rows(r.Context(), `SELECT m.id, m.media_type, m.tmdb_id, m.title, m.year, m.poster_url, m.status, m.monitored, m.preset_id, m.runtime_seconds, m.release_date, m.series_status, m.added_at, m.root_path, m.storage_backend_id,
+	// The library pages count and filter what they are given, so a list of one
+	// type is always whole.
+	limit := " LIMIT 5000"
+	if t := q.Get("type"); t == "movie" || t == "tv" {
+		limit = ""
+	}
+	// Specials are left out of all three episode numbers. "Missing" has aired
+	// and is not here; an episode still to come is not missing.
+	rows, err := s.DB.Rows(r.Context(), `SELECT m.id, m.media_type, m.tmdb_id, m.title, m.year, m.poster_url, m.status, m.monitored, m.preset_id, m.runtime_seconds, m.release_date, m.series_status, m.added_at, m.root_path, m.storage_backend_id, m.genres_json,
 		(SELECT COUNT(*) FROM episodes e WHERE e.media_item_id = m.id AND e.season_number > 0) AS episode_count,
-		(SELECT COUNT(*) FROM episodes e WHERE e.media_item_id = m.id AND e.status = 'available') AS episode_have,
+		(SELECT COUNT(*) FROM episodes e WHERE e.media_item_id = m.id AND e.season_number > 0 AND e.status = 'available') AS episode_have,
+		(SELECT COUNT(*) FROM episodes e WHERE e.media_item_id = m.id AND e.season_number > 0 AND e.status = 'wanted') AS episode_missing,
 		(SELECT COALESCE(SUM(f.size_bytes), 0) FROM media_files f WHERE f.media_item_id = m.id AND f.trashed_at IS NULL) AS size_bytes
-		FROM media_items m WHERE `+strings.Join(where, " AND ")+` ORDER BY `+order+` LIMIT 5000`, args...)
+		FROM media_items m WHERE `+strings.Join(where, " AND ")+` ORDER BY `+order+limit, args...)
 	if err != nil {
 		return err
 	}
