@@ -13,7 +13,7 @@ Decisions taken for version 0.1, and things that are not done yet.
 ## Not done
 
 - **Archives are not unpacked.** A download that arrives as RAR or ZIP files is quarantined for you to deal with. Most download clients can unpack for you.
-- **Seeking in repackaged playback** only reaches as far as ffmpeg has got. Direct playback seeks freely.
+- **Seeking in repackaged playback** by dragging the bar only reaches as far as ffmpeg has got. The number keys go further: Marrow then repackages from there. Direct playback seeks freely.
 - **A file holding several episodes** is recorded once per episode, pointing at the same file.
 - **File names on encrypted remote storage are not encrypted,** only file contents.
 - **Changing a title's library folder does not move its existing files.** New downloads go to the new folder.

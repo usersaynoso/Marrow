@@ -46,7 +46,12 @@ export type LibraryRow = {
   added_at: number
   episode_count: number
   episode_have: number
+  /** Aired, and not here. Specials and episodes still to come are left out. */
+  episode_missing: number
   size_bytes: number
+  root_path: string
+  storage_backend_id: number | null
+  genres: string[]
 }
 
 export type ItemStatus = 'wanted' | 'downloading' | 'available' | 'partial' | 'unreleased'
@@ -79,6 +84,8 @@ export type MediaFile = {
   release_group: string
   release_title: string
   duration_seconds: number
+  /** When it came into the library. */
+  created_at?: number
   /** Marrow downloaded it, so its release can be blocked. */
   grabbed: boolean
 }
@@ -121,6 +128,8 @@ export type Discovered = {
   rating: number
   library_id: number | null
   library_status: ItemStatus | null
+  library_monitored: boolean | null
+  library_ended: boolean | null
   request_status: string | null
   excluded: boolean
 }
@@ -214,6 +223,8 @@ export type QueueItem = {
   id: number
   media_item_id: number | null
   episode_ids: number[] | null
+  /** Which episodes it is for: "S02E05", or "Season 2" for a pack. Empty for a film. */
+  episode_label: string
   release_title: string
   protocol: string
   size_bytes: number
@@ -235,7 +246,10 @@ export type QueueItem = {
   client_item_id: string
   client_kind: string | null
   indexer_name: string | null
+  /** Bytes a second and seconds left, as last heard from the download client. */
+  speed: number | null
+  eta: number | null
 }
-export type HistoryRow = { id: number; media_item_id: number | null; event: string; release_title: string; size_bytes: number; score: number; details: Record<string, unknown> | null; created_at: number; item_title: string | null }
+export type HistoryRow = { id: number; media_item_id: number | null; event: string; release_title: string; size_bytes: number; score: number; details: Record<string, unknown> | null; created_at: number; item_title: string | null; episode_label: string; can_block: boolean; blocked: boolean; /** An import whose file has since left the library. */ gone: boolean; /** A removed file that is still in the trash, so it can be put back. */ in_trash: boolean }
 export type SubtitleTrack = { id: number; media_file_id: number; language: string; format: string; forced: boolean; sdh: boolean; origin: string; provider: string; offset_ms: number; match_score: number; playable: boolean }
 export const languageName = (code: string) => languages.find(([c]) => c === code)?.[1] ?? (code === 'und' ? 'Unknown' : code.toUpperCase())

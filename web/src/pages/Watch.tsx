@@ -6,15 +6,17 @@
 
 import { useMutation, useQuery } from '@tanstack/react-query'
 import Hls from 'hls.js'
-import { ArrowLeft, ChevronRight, Hourglass, Library, RotateCw, TriangleAlert } from 'lucide-react'
+import { ArrowLeft, ChevronRight, Hourglass, Library, MonitorPlay, Play, RotateCcw, RotateCw, TriangleAlert } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router'
 
+import { PlayerBar, ShortcutsDialog, useFullScreen, useMediaSession, usePlayerKeys, useSay, useVolumeAndSpeed, useWakeLock } from '@/features/playerKit'
+import { saveItemPosition, useRefreshWatched, useWatched } from '@/features/watched'
 import { api, ApiError, errorMessage } from '@/lib/api'
-import { fmtBytes, fmtDuration, pad2 } from '@/lib/format'
+import { fmtBytes, fmtClock, fmtDuration, pad2 } from '@/lib/format'
 import { useTopic } from '@/lib/live'
-import { plan, trackLabel, type Mode, type Playback } from '@/pages/Player'
-import { Button, ErrorNote, Field, Note, Panel, Select, Spinner } from '@/ui/kit'
+import { plan, trackLabel, useSavedPlace, type Mode, type Place, type Playback } from '@/pages/Player'
+import { Button, ErrorNote, Field, Note, Panel, Select, Spinner, cx } from '@/ui/kit'
 import { PageTitle } from '@/ui/title'
 import { notify } from '@/ui/toast'
 
@@ -32,18 +34,11 @@ type WatchStatus = {
   /** Names to choose from when unsure, and still given once one was chosen. */
   files?: string[]
 }
-type Ep = { season: number; episode: number; title: string }
-type About = { media_item_id: number | null; title: string; release_title: string; status: string; episodes: Ep[]; file_id: number }
+type Ep = { id?: number; season: number; episode: number; title: string }
+type About = { media_item_id: number | null; title: string; release_title: string; poster_url: string; media_type: '' | 'movie' | 'tv'; status: string; episodes: Ep[]; file_id: number }
 
 const code = (e: Ep) => `S${pad2(e.season)}E${pad2(e.episode)}`
 const query = (e: Ep) => `?season=${e.season}&episode=${e.episode}`
-
-function clock(seconds: number) {
-  const s = Math.max(0, Math.floor(seconds))
-  const h = Math.floor(s / 3600)
-  const m = Math.floor((s % 3600) / 60)
-  return h > 0 ? `${h}:${pad2(m)}:${pad2(s % 60)}` : `${m}:${pad2(s % 60)}`
-}
 
 /** Whether the browser takes these codecs repackaged. VP8 and Vorbis, for two, only live in a WebM. */
 const fitsMP4 = (p: Playback) => typeof MediaSource !== 'undefined' && [p.video_mime, ...p.audio.map((t) => t.mime)].every((c) => !!c && MediaSource.isTypeSupported(`video/mp4; codecs="${c}"`))
@@ -63,7 +58,9 @@ type VideoProps = {
   mode: 'direct' | 'remux'
   audio: number
   /** Where playback has got to. It outlives this component, so a change of method or track carries on from the same place. */
-  at: RefObject<number>
+  place: RefObject<Place>
+  full: boolean
+  onVideo: (v: HTMLVideoElement | null) => void
   complete: boolean
   /** Direct playback can be swapped for repackaging if the file will not open. */
   canSwap: boolean
@@ -73,11 +70,16 @@ type VideoProps = {
   onFail: (message: string) => void
 }
 
-function GrowingVideo({ path, qs, mode, audio, at, complete, canSwap, onPlaying, onEdge, onFail }: VideoProps) {
+function GrowingVideo({ path, qs, mode, audio, place, full, onVideo, complete, canSwap, onPlaying, onEdge, onFail }: VideoProps) {
   const ref = useRef<HTMLVideoElement>(null)
   const [busy, setBusy] = useState<'starting' | 'waiting' | null>('starting')
   const calls = useRef({ canSwap, onPlaying, onEdge, onFail })
   calls.current = { canSwap, onPlaying, onEdge, onFail }
+
+  useEffect(() => {
+    onVideo(ref.current)
+    return () => onVideo(null)
+  }, [onVideo])
 
   useEffect(() => {
     const video = ref.current
@@ -101,8 +103,8 @@ function GrowingVideo({ path, qs, mode, audio, at, complete, canSwap, onPlaying,
     }
     const again = (message: string) => {
       if (gone) return
-      if (at.current > failedAt + 1) failures = 0
-      failedAt = at.current
+      if (place.current.at > failedAt + 1) failures = 0
+      failedAt = place.current.at
       if (++failures > PATIENCE) return fail(message)
       begin(failures * 1000)
     }
@@ -147,9 +149,10 @@ function GrowingVideo({ path, qs, mode, audio, at, complete, canSwap, onPlaying,
           else await new Promise((done) => setTimeout(done, 1000))
           if (gone) return
         }
-        const start = at.current > 0 ? await reach(url, at.current) : 0
+        const start = place.current.at > 0 ? await reach(url, place.current.at) : 0
         if (gone) return
-        at.current = start
+        if (start < place.current.at - 5) notify.info('The download has not got that far yet', `Playing from ${fmtClock(start)}.`)
+        place.current.at = start
         video.autoplay = !paused
         if (!Hls.isSupported()) {
           video.src = url
@@ -180,14 +183,14 @@ function GrowingVideo({ path, qs, mode, audio, at, complete, canSwap, onPlaying,
 
     const on: Partial<Record<keyof HTMLMediaElementEventMap, () => void>> = {
       loadedmetadata: () => {
-        if (at.current <= 0) loading = false
-        else if (!hls) video.currentTime = at.current
+        if (place.current.at <= 0) loading = false
+        else if (!hls) video.currentTime = place.current.at
       },
       seeked: () => {
         loading = false
       },
       timeupdate: () => {
-        if (!loading) at.current = video.currentTime
+        if (!loading) place.current.at = video.currentTime
       },
       play: () => {
         paused = false
@@ -236,10 +239,10 @@ function GrowingVideo({ path, qs, mode, audio, at, complete, canSwap, onPlaying,
       video.removeAttribute('src')
       video.load()
     }
-  }, [path, qs, mode, audio, at])
+  }, [path, qs, mode, audio, place])
 
   return (
-    <div className="relative aspect-video w-full overflow-hidden rounded-2xl bg-black">
+    <div className={cx('relative w-full overflow-hidden bg-black', full ? 'h-full' : 'aspect-video rounded-2xl')}>
       <video ref={ref} className="size-full" controls playsInline />
       {busy === 'starting' && (
         <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-3 bg-black/60" role="status">
@@ -352,7 +355,8 @@ function WatchOne({ id, qs, episode, onChosen }: { id: string; qs: string; episo
   const [fallback, setFallback] = useState(false) // direct play failed: repackage instead
   const [failed, setFailed] = useState<string | null>(null)
   const [edge, setEdge] = useState(0)
-  const at = useRef(0)
+  // Where it has got to, in seconds. There is no library file to number it by.
+  const place = useRef<Place>({ file: 0, at: 0 })
   const decided = useMemo((): { mode: Mode; why?: string } | null => {
     if (!p) return null
     const d = plan(p, audio)
@@ -368,6 +372,70 @@ function WatchOne({ id, qs, episode, onChosen }: { id: string; qs: string; episo
     onSuccess: onChosen,
     onError: (e) => notify.error('Could not choose that file', errorMessage(e)),
   })
+
+  const ep = !about ? null : episode ? (about.episodes.find((e) => e.season === episode[0] && e.episode === episode[1]) ?? { season: episode[0], episode: episode[1], title: '' }) : about.episodes.length === 1 ? about.episodes[0] : null
+  const playing = !!p && !!decided && decided.mode !== 'handoff' && !failed
+
+  // How far this person has got, kept against the film or episode as the
+  // library player does, so either can carry on from the other.
+  const itemID = about?.media_item_id ?? 0
+  const known = itemID > 0 && (about?.media_type === 'movie' || !!ep?.id)
+  const watched = useWatched(known ? itemID : 0)
+  const refreshWatched = useRefreshWatched()
+  const saved = known ? (watched.data?.positions.find((w) => w.episode_id === (ep?.id ?? null))?.position ?? null) : null
+  const [begun, setBegun] = useState(false)
+  const asking = playing && !begun && !started && (watched.isLoading || saved !== null)
+  const begin = (seconds: number) => {
+    place.current.at = seconds
+    setBegun(true)
+  }
+
+  // What the library player has, on the same keys and buttons.
+  const frame = useRef<HTMLDivElement>(null)
+  const [video, setVideo] = useState<HTMLVideoElement | null>(null)
+  const [help, setHelp] = useState(false)
+  const closeHelp = useCallback(() => setHelp(false), [])
+  const { say, said } = useSay()
+  const { speed: rate, setSpeed: setRate } = useVolumeAndSpeed(video)
+  const full = useFullScreen(frame, video)
+  useWakeLock(video)
+  // Without a length the server could not tell the end of the film from the end of what has arrived.
+  useSavedPlace(known && p?.duration ? video : null, 0, p?.duration ?? 0, place, refreshWatched, (at, length, ended) => saveItemPosition(itemID, ep?.id ?? null, at, length, ended))
+  const others = about?.episodes ?? []
+  const index = ep ? others.findIndex((e) => e.season === ep.season && e.episode === ep.episode) : -1
+  const go = (e?: Ep) => (e && index >= 0 ? () => navigate(`/watch/${id}${query(e)}`, { replace: true }) : undefined)
+  const previous = go(others[index - 1])
+  const next = go(others[index + 1])
+  /** As far as it can go at the moment. Played as it is, a file can be entered anywhere and waits for that part. */
+  const reached = () => (video?.seekable.length ? video.seekable.end(video.seekable.length - 1) : 0)
+  const seekBy = (by: number) => {
+    if (!video || !reached()) return
+    const now = video.currentTime
+    video.currentTime = by < 0 ? Math.max(0, now + by) : Math.max(now, Math.min(now + by, reached() - 1))
+  }
+  usePlayerKeys(video, {
+    seekBy,
+    jumpTo: (part) => {
+      const to = (p?.duration || reached()) * part
+      if (!video || !reached()) return
+      if (to >= reached()) return say('That part has not arrived yet')
+      video.currentTime = to
+      say(fmtClock(to))
+    },
+    fullScreen: full.toggle,
+    subtitles: () => say('No subtitles until it is in your library'),
+    setSpeed: setRate,
+    next,
+    help: () => {
+      // The list would open behind a full-screen picture.
+      if (document.fullscreenElement) void document.exitFullscreen().catch(() => {})
+      setHelp(true)
+    },
+    say,
+  })
+  const name = about?.title || about?.release_title || ''
+  const episodeName = ep ? [code(ep), ep.title].filter(Boolean).join(' ') : ''
+  useMediaSession(!!video, { title: episodeName || name, artist: ep ? name : undefined, poster: about?.poster_url }, { previous, next, seekBy })
 
   // Download speed arrives on the event stream.
   const [speed, setSpeed] = useState(0)
@@ -391,7 +459,6 @@ function WatchOne({ id, qs, episode, onChosen }: { id: string; qs: string; episo
   if (!about) return <ErrorNote>{errorMessage(aboutQ.error)}</ErrorNote>
   if (redirect) return <Navigate to={`/play/${about.file_id}`} replace />
 
-  const ep = episode ? (about.episodes.find((e) => e.season === episode[0] && e.episode === episode[1]) ?? { season: episode[0], episode: episode[1], title: '' }) : about.episodes.length === 1 ? about.episodes[0] : null
   const heading = [about.title || about.release_title, ep && code(ep), ep?.title].filter(Boolean).join(' · ')
 
   if (choosing)
@@ -423,30 +490,58 @@ function WatchOne({ id, qs, episode, onChosen }: { id: string; qs: string; episo
     </Button>
   )
   // The position is read when the button is pressed, not when it is drawn.
-  const openLibrary = () => navigate(`/play/${about.file_id}${at.current >= 1 ? `?t=${Math.floor(at.current)}` : ''}`)
+  const openLibrary = () => navigate(`/play/${about.file_id}${place.current.at >= 1 ? `?t=${Math.floor(place.current.at)}` : ''}`)
   const inLibrary = !!about.file_id && (
     <Button variant="primary" icon={<Library />} onClick={openLibrary}>
       Play it from your library
     </Button>
   )
-  const playing = !!p && !!decided && decided.mode !== 'handoff' && !failed
 
   // What is standing in the way, most final first.
   let body: ReactNode
-  if (playing) {
+  if (asking) {
     body = (
-      <GrowingVideo
-        path={path}
-        qs={qs}
-        mode={decided.mode as 'direct' | 'remux'}
-        audio={audio}
-        at={at}
-        complete={!!st?.complete}
-        canSwap={p.can_remux && !fallback}
-        onPlaying={() => setStarted(true)}
-        onEdge={setEdge}
-        onFail={(m) => (decided.mode === 'direct' && p.can_remux && !fallback ? setFallback(true) : setFailed(m))}
-      />
+      <Panel className="flex min-h-56 flex-col items-center justify-center gap-4 p-6 text-center sm:aspect-video">
+        {saved === null ? (
+          <Spinner />
+        ) : (
+          <>
+            <MonitorPlay className="size-8 text-muted" />
+            <p className="text-sm font-medium">
+              You stopped at {fmtClock(saved)}
+              {p!.duration > 0 && ` of ${fmtClock(p!.duration)}`}.
+            </p>
+            <div className="flex flex-wrap justify-center gap-2.5">
+              <Button autoFocus variant="primary" icon={<Play />} onClick={() => begin(saved)}>
+                Resume from {fmtClock(saved)}
+              </Button>
+              <Button icon={<RotateCcw />} onClick={() => begin(0)}>
+                Start again
+              </Button>
+            </div>
+          </>
+        )}
+      </Panel>
+    )
+  } else if (playing) {
+    body = (
+      <div ref={frame} className={cx('relative', full.on && 'grid h-full items-center bg-black')}>
+        {said}
+        <GrowingVideo
+          path={path}
+          qs={qs}
+          mode={decided.mode as 'direct' | 'remux'}
+          audio={audio}
+          place={place}
+          full={full.on}
+          onVideo={setVideo}
+          complete={!!st?.complete}
+          canSwap={p.can_remux && !fallback}
+          onPlaying={() => setStarted(true)}
+          onEdge={setEdge}
+          onFail={(m) => (decided.mode === 'direct' && p.can_remux && !fallback ? setFallback(true) : setFailed(m))}
+        />
+      </div>
     )
   } else if (failed) {
     body = (
@@ -516,10 +611,11 @@ function WatchOne({ id, qs, episode, onChosen }: { id: string; qs: string; episo
 
   const selected = audio >= 0 ? audio : ((p?.audio.find((t) => t.default) ?? p?.audio[0])?.index ?? -1)
   // How long to wait for the download to stay ahead to the end.
-  const behind = playing && st && !st.complete && st.sizeKnown && speed > 0 && p.duration > 0 ? (st.size - st.downloaded) / speed - (p.duration - at.current) : 0
+  const behind = playing && st && !st.complete && st.sizeKnown && speed > 0 && p.duration > 0 ? (st.size - st.downloaded) / speed - (p.duration - place.current.at) : 0
   return (
     <Frame about={about} heading={heading}>
       {body}
+      {playing && !asking && <PlayerBar video={video} speed={rate} setSpeed={setRate} full={full.on} onFull={full.toggle} onHelp={() => setHelp(true)} previous={previous} next={next} />}
       {playing && !!about.file_id && (
         <div className="flex flex-wrap items-center gap-3 rounded-xl bg-good/12 px-3 py-2">
           <p className="min-w-0 flex-1 text-[13px]">This has finished and is now in your library. You can carry on watching here.</p>
@@ -569,14 +665,15 @@ function WatchOne({ id, qs, episode, onChosen }: { id: string; qs: string; episo
           <Arrived st={st} />
           {!st.complete && decided.mode === 'remux' && edge > 0 && (
             <p className="text-xs text-muted tabular-nums">
-              You can skip as far as {clock(edge)}
-              {p.duration > 0 ? ` of ${clock(p.duration)}` : ''}. That moves on as more arrives.
+              You can skip as far as {fmtClock(edge)}
+              {p.duration > 0 ? ` of ${fmtClock(p.duration)}` : ''}. That moves on as more arrives.
             </p>
           )}
           {behind > 60 && <Note tone="warn">This is arriving more slowly than it plays, so expect some pauses. To watch without them, wait about {fmtDuration(behind)} first.</Note>}
         </>
       )}
       {st?.name && <p className="text-xs break-all text-muted">{[st.name, p?.height ? `${p.width}×${p.height}` : '', p?.video_codec.toUpperCase(), p?.hdr.toUpperCase(), !playing ? '' : decided.mode === 'direct' ? 'playing the file as it is' : 'repackaged for the browser, not re-encoded'].filter(Boolean).join(' · ')}</p>}
+      <ShortcutsDialog open={help} onClose={closeHelp} />
     </Frame>
   )
 }

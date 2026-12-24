@@ -7,6 +7,7 @@ import { api, errorMessage, type Account as AccountT } from '@/lib/api'
 import { copyText } from '@/lib/clipboard'
 import { MIN_PASSWORD, PASSWORD_HINT, PASSWORD_TOO_SHORT } from '@/lib/password'
 import { statusKey, useMe, useStatus } from '@/lib/session'
+import { setShortcutsEnabled, useShortcutsEnabled } from '@/lib/shortcuts'
 import { useTheme, type ThemeMode } from '@/lib/theme'
 import { Badge, Button, ErrorNote, Field, IconButton, Input, Note, Panel, Section, Select, Tabs, Toggle } from '@/ui/kit'
 import { Modal } from '@/ui/overlay'
@@ -51,6 +52,17 @@ function Appearance() {
           }}
         />
         {!webgl2 && <Note tone="warn">This browser has no WebGL2, so Marrow is already using flat surfaces.</Note>}
+      </Panel>
+    </Section>
+  )
+}
+
+function Keyboard() {
+  const on = useShortcutsEnabled()
+  return (
+    <Section title="Keyboard" description="Kept in this browser only.">
+      <Panel className="p-5">
+        <Toggle label="Keyboard shortcuts" description="Single keys that act on a page, such as E to edit a title. They do nothing while you are typing." checked={on} onChange={setShortcutsEnabled} />
       </Panel>
     </Section>
   )
@@ -376,6 +388,7 @@ export function Account() {
         </div>
       )}
       <Appearance />
+      <Keyboard />
       <Profile />
       <Password />
       <TwoFactor />

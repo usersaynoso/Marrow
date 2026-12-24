@@ -24,6 +24,7 @@ import (
 	"github.com/usersaynoso/marrow/internal/tunnel"
 	"github.com/usersaynoso/marrow/internal/update"
 	"github.com/usersaynoso/marrow/internal/watch"
+	"github.com/usersaynoso/marrow/internal/watched"
 )
 
 // Features are the services built on top of the core ones.
@@ -44,6 +45,7 @@ type Features struct {
 	Importer *importer.Service
 	Sync     *mediasync.Service
 	Player   *player.Service
+	Watched  *watched.Service
 	Notify   *notify.Service
 	Backups  *backup.Service
 	Tunnel   *tunnel.Service

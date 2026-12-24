@@ -380,8 +380,12 @@ func Restore(ctx context.Context, archive, dbPath, dataDir string) (RestoreResul
 	if err != nil {
 		return res, err
 	}
-	if man.SchemaVersion > len(migrations) {
-		return res, fmt.Errorf("that backup was made by a newer Marrow (schema %d, this build knows %d). Upgrade Marrow first", man.SchemaVersion, len(migrations))
+	known := 0 // the highest number, not the count: the numbering may have gaps
+	if n := len(migrations); n > 0 {
+		known = migrations[n-1].Version
+	}
+	if man.SchemaVersion > known {
+		return res, fmt.Errorf("that backup was made by a newer Marrow (schema %d, this build knows %d). Upgrade Marrow first", man.SchemaVersion, known)
 	}
 	if err := os.MkdirAll(filepath.Dir(dbPath), 0o750); err != nil {
 		return res, err

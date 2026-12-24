@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -271,7 +272,11 @@ func (s *Server) queueRoutes() {
 		if err != nil {
 			return err
 		}
+		if err := s.labelEpisodes(r.Context(), rows); err != nil {
+			return err
+		}
 		for _, row := range rows {
+			s.addSpeed(row)
 			if e, ok := row["episode_ids"].(string); ok {
 				row["episode_ids"] = jsonRaw(e)
 			}
@@ -318,20 +323,44 @@ func (s *Server) queueRoutes() {
 	s.handle("GET /api/v1/history", auth.RoleEditor, func(w http.ResponseWriter, r *http.Request) error {
 		limit := min(max(queryInt(r, "limit", 100), 1), 500)
 		offset := max(queryInt(r, "offset", 0), 0)
-		where, args := "1 = 1", []any{}
-		if item := queryInt(r, "item", 0); item > 0 {
-			where, args = "h.media_item_id = ?", []any{item}
+		where, args, err := historyFilter(r)
+		if err != nil {
+			return err
 		}
 		if ev := r.URL.Query().Get("event"); ev != "" {
+			if !slices.Contains(historyEvents, ev) {
+				return badRequest("unknown kind of event")
+			}
 			where += " AND h.event = ?"
 			args = append(args, ev)
 		}
-		rows, err := s.DB.Rows(r.Context(), `SELECT h.id, h.media_item_id, h.episode_ids, h.event, h.release_title, h.size_bytes, h.score, h.details, h.created_at, m.title AS item_title, m.media_type
+		// Paging by id, unlike offset, does not repeat or miss a row when
+		// something new is recorded between two pages.
+		if v := r.URL.Query().Get("before"); v != "" {
+			before, err := strconv.ParseInt(v, 10, 64)
+			if err != nil || before < 1 {
+				return badRequest("before must be the id of a history entry")
+			}
+			where += " AND h.id < ?"
+			args = append(args, before)
+		}
+		rows, err := s.DB.Rows(r.Context(), `SELECT h.id, h.media_item_id, h.episode_ids, h.event, h.release_title, h.size_bytes, h.score, h.details, h.created_at, m.title AS item_title, m.media_type,
+			`+engine.BlockableSQL+` AS can_block,
+			EXISTS (SELECT 1 FROM blocklist b WHERE b.media_item_id = h.media_item_id AND b.release_title = h.release_title) AS blocked,
+			CASE WHEN h.event IN ('imported','upgraded') AND m.id IS NOT NULL AND h.details NOT LIKE '%"adopted":%'
+				THEN NOT EXISTS (SELECT 1 FROM media_files f WHERE f.media_item_id = h.media_item_id AND f.release_title = h.release_title AND f.trashed_at IS NULL) ELSE 0 END AS gone,
+			CASE WHEN h.event IN ('deleted','trashed') AND json_valid(h.details) THEN EXISTS (SELECT 1 FROM trash t WHERE t.id = json_extract(h.details, '$.trash_id')) ELSE 0 END AS in_trash
 			FROM grab_history h LEFT JOIN media_items m ON m.id = h.media_item_id WHERE `+where+` ORDER BY h.id DESC LIMIT ? OFFSET ?`, append(args, limit, offset)...)
 		if err != nil {
 			return err
 		}
+		if err := s.labelEpisodes(r.Context(), rows); err != nil {
+			return err
+		}
 		for _, row := range rows {
+			for _, k := range []string{"can_block", "blocked", "gone", "in_trash"} {
+				row[k] = row[k] == int64(1)
+			}
 			for _, k := range []string{"episode_ids", "details"} {
 				if v, ok := row[k].(string); ok {
 					row[k] = jsonRaw(v)
@@ -345,6 +374,11 @@ func (s *Server) queueRoutes() {
 		if item := queryInt(r, "item", 0); item > 0 {
 			where, args = "b.media_item_id = ?", []any{item}
 		}
+		text, targs, err := textFilter(r, "b.release_title", "m.title")
+		if err != nil {
+			return err
+		}
+		where, args = where+text, append(args, targs...)
 		rows, err := s.DB.Rows(r.Context(), `SELECT b.id, b.media_item_id, b.release_title, b.reason, b.created_at, m.title AS item_title FROM blocklist b LEFT JOIN media_items m ON m.id = b.media_item_id WHERE `+where+` ORDER BY b.id DESC LIMIT 1000`, args...)
 		if err != nil {
 			return err

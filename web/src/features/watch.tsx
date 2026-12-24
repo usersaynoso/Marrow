@@ -63,7 +63,20 @@ function EpisodeWatch({ d, e }: { d: ItemDetail; e: Episode }) {
   const row = useDownloads(d.item.id).find((r) => r.episode_ids?.includes(e.id))
   if (!row) return null
   return (
-    <IconButton label={`Watch S${pad2(e.season_number)}E${pad2(e.episode_number)} now, while it downloads`} onClick={() => navigate(watchPath(row.id, e))}>
+    // On a phone the row has no room: the download's own button, above, offers the same.
+    <IconButton className="max-sm:hidden" label={`Watch S${pad2(e.season_number)}E${pad2(e.episode_number)} now, while it downloads`} onClick={() => navigate(watchPath(row.id, e))}>
+      <MonitorPlay />
+    </IconButton>
+  )
+}
+
+/** Beside a download on the title's page. */
+function DownloadWatch({ d, id }: { d: ItemDetail; id: number }) {
+  const row = useDownloads(d.item.id).find((r) => r.id === id)
+  const navigate = useNavigate()
+  if (!row) return null
+  return (
+    <IconButton className="-my-2" label={`Watch now: ${row.release_title}`} onClick={() => navigate(watchPath(row.id))}>
       <MonitorPlay />
     </IconButton>
   )
@@ -76,6 +89,7 @@ itemSlots.actions = (d) => (
     <ItemWatch d={d} />
   </>
 )
+itemSlots.downloadActions = (d, id) => <DownloadWatch d={d} id={id} />
 itemSlots.episodeActions = (d, e) => (
   <>
     {prev.episodeActions?.(d, e)}

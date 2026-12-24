@@ -3,14 +3,15 @@
 // media server.
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Captions, Download, ExternalLink, File as FileIcon, Play, Search, Trash2, Wand2 } from 'lucide-react'
+import { Captions, Check, Download, ExternalLink, File as FileIcon, Play, Search, Trash2, Wand2 } from 'lucide-react'
 import { useState } from 'react'
 import { useNavigate } from 'react-router'
 
 import { api, errorMessage } from '@/lib/api'
-import { fmtBytes, fmtDuration } from '@/lib/format'
+import { fmtBytes, fmtClock, fmtDuration } from '@/lib/format'
 import { useMe } from '@/lib/session'
 import { languageName, sourceNames, type ItemDetail, type MediaFile, type SubtitleTrack } from '@/lib/types'
+import { useMarkWatched, useWatchedOne } from '@/features/watched'
 import { itemSlots } from '@/pages/Item'
 import { Badge, Button, Checkbox, ErrorNote, IconButton, Note, Panel, Spinner } from '@/ui/kit'
 import { Modal } from '@/ui/overlay'
@@ -127,6 +128,22 @@ function Subtitles({ file }: { file: MediaFile }) {
 
 // ------------------------------------------------------------- file dialog
 
+/** Whether this person has watched what the file holds, with a way to change it. */
+function WatchedLine({ d, file }: { d: ItemDetail; file: MediaFile }) {
+  const { watched, position } = useWatchedOne(d.item.id, file.episode_id)
+  const mark = useMarkWatched(d.item.id)
+  // A series file that belongs to no episode has nothing to mark.
+  if (d.item.media_type === 'tv' && !file.episode_id) return null
+  return (
+    <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
+      <p className="text-[13px] text-muted">{[watched ? 'You have watched this' : '', position ? `${watched ? 'now' : 'You are'} at ${fmtClock(position.position)}` : ''].filter(Boolean).join(', ') || 'You have not watched this'}</p>
+      <Button size="sm" icon={<Check />} loading={mark.isPending} onClick={() => mark.mutate({ watched: !watched, episodes: file.episode_id ? [file.episode_id] : [] })}>
+        {watched ? 'Mark as not watched' : 'Mark as watched'}
+      </Button>
+    </div>
+  )
+}
+
 function FileDialog({ d, file, onClose }: { d: ItemDetail; file: MediaFile; onClose: () => void }) {
   const qc = useQueryClient()
   const { can } = useMe()
@@ -187,6 +204,7 @@ function FileDialog({ d, file, onClose }: { d: ItemDetail; file: MediaFile; onCl
       <p className="break-all font-mono text-xs">{file.storage_key}</p>
       <p className="mt-1 text-xs text-muted">{fileSummary(file)}</p>
       {file.release_title && <p className="mt-1 break-all text-xs text-muted">From {file.release_title}</p>}
+      <WatchedLine d={d} file={file} />
       <h3 className="mb-2 mt-5 flex items-center gap-2 text-[13px] font-semibold">
         <Captions className="size-4 text-muted" /> Subtitles
       </h3>
@@ -200,10 +218,10 @@ function FileButtons({ d, file }: { d: ItemDetail; file: MediaFile }) {
   const navigate = useNavigate()
   return (
     <>
-      <IconButton label="Play" onClick={() => navigate(`/play/${file.id}`)}>
+      <IconButton label="Play" className="max-sm:-mx-1.5" onClick={() => navigate(`/play/${file.id}`)}>
         <Play />
       </IconButton>
-      <IconButton label="File, subtitles and download" onClick={() => setOpen(true)}>
+      <IconButton label="File, subtitles and download" className="max-sm:-mx-1.5" onClick={() => setOpen(true)}>
         <FileIcon />
       </IconButton>
       {open && <FileDialog d={d} file={file} onClose={() => setOpen(false)} />}
@@ -214,11 +232,12 @@ function FileButtons({ d, file }: { d: ItemDetail; file: MediaFile }) {
 function ItemPlay({ d }: { d: ItemDetail }) {
   const links = useServerLinks(d.item.id, d.files.length > 0)
   const file = d.item.media_type === 'movie' ? d.files[0] : undefined
+  const { position } = useWatchedOne(d.item.id, null)
   return (
     <>
       {file && (
-        <Button variant="primary" icon={<Play />} to={`/play/${file.id}`}>
-          Play
+        <Button variant="primary" icon={<Play />} to={`/play/${file.id}${position ? '?resume=1' : ''}`}>
+          {position ? `Resume from ${fmtClock(position.position)}` : 'Play'}
         </Button>
       )}
       {links.data?.map((l) => (

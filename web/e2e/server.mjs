@@ -13,7 +13,7 @@ if (!existsSync(bin)) {
   process.exit(1)
 }
 const data = mkdtempSync(join(tmpdir(), 'marrow-e2e-'))
-// watch.spec.ts puts downloads straight into the queue, so it needs to find the database.
+// Tests that need something in the library look here for the database.
 const auth = resolve(dirname(fileURLToPath(import.meta.url)), '.auth')
 mkdirSync(auth, { recursive: true })
 writeFileSync(join(auth, 'data-dir'), data)

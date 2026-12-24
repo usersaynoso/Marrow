@@ -1,13 +1,13 @@
 import { useQuery } from '@tanstack/react-query'
 import { Search, X } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { Link } from 'react-router'
 
 import { api } from '@/lib/api'
 import { useMe } from '@/lib/session'
 import type { Discovered, LibraryRow } from '@/lib/types'
 import { Input, Spinner } from '@/ui/kit'
-import { AddDrawer } from '@/ui/media'
+import { AddDrawer, PosterStatus } from '@/ui/media'
 
 type Found = { library: LibraryRow[]; discover: Discovered[] }
 
@@ -19,7 +19,7 @@ function Thumb({ src }: { src: string }) {
 
 const row = 'flex w-full cursor-pointer items-center gap-2.5 rounded-xl px-2 py-1.5 text-left hover:bg-ink/6 focus-visible:bg-ink/6'
 
-function Label({ title, year, type }: { title: string; year: number; type: string }) {
+function Label({ title, year, type, children }: { title: string; year: number; type: string; children?: ReactNode }) {
   return (
     <span className="min-w-0">
       <span className="block truncate text-[13px] font-medium">{title}</span>
@@ -27,6 +27,7 @@ function Label({ title, year, type }: { title: string; year: number; type: strin
         {type === 'tv' ? 'Series' : 'Film'}
         {year ? ` · ${year}` : ''}
       </span>
+      {children && <span className="mt-1 block">{children}</span>}
     </span>
   )
 }
@@ -94,7 +95,9 @@ export function SideSearch({ onNavigate }: { onNavigate?: () => void }) {
                           }}
                         >
                           <Thumb src={r.poster_url} />
-                          <Label title={r.title} year={r.year} type={r.media_type} />
+                          <Label title={r.title} year={r.year} type={r.media_type}>
+                            <PosterStatus status={r.status} monitored={r.monitored} ended={r.series_status === 'ended'} />
+                          </Label>
                         </Link>
                       </li>
                     ))}

@@ -15,6 +15,13 @@ function long(d: Date, weekday: boolean): string {
 /** Unix seconds as "the 15th of December 2026". */
 export const fmtDate = (unix: number | null | undefined) => (unix ? long(new Date(unix * 1000), false) : '')
 
+/** Unix seconds as "15 Dec 2026", for table columns. */
+export function fmtDateShort(unix: number | null | undefined): string {
+  if (!unix) return ''
+  const d = new Date(unix * 1000)
+  return `${d.getDate()} ${months[d.getMonth()].slice(0, 3)} ${d.getFullYear()}`
+}
+
 /** Unix seconds as "the 15th of December 2026 at 14:05". */
 export function fmtDateTime(unix: number | null | undefined): string {
   if (!unix) return ''
@@ -43,6 +50,13 @@ export function fmtDuration(seconds: number | null | undefined): string {
   const h = Math.floor(seconds / 3600)
   const m = Math.round((seconds % 3600) / 60)
   return h > 0 ? `${h}h ${m}m` : `${m}m`
+}
+
+/** A place in a film: "41:12", or "1:02:09" past the hour. */
+export function fmtClock(seconds: number): string {
+  const s = Math.max(0, Math.floor(seconds))
+  const h = Math.floor(s / 3600)
+  return `${h > 0 ? `${h}:` : ''}${h > 0 ? pad2(Math.floor(s / 60) % 60) : Math.floor(s / 60)}:${pad2(s % 60)}`
 }
 
 export function fmtAgo(unix: number | null | undefined): string {

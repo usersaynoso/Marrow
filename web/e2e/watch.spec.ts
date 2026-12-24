@@ -33,7 +33,7 @@ function film(name: string, ...extra: string[]): Buffer | null {
 function sql(query: string, ...args: (string | number | null)[]) {
   const db = new DatabaseSync(join(readFileSync(new URL('.auth/data-dir', import.meta.url), 'utf8'), 'marrow.db'))
   try {
-    db.exec('PRAGMA busy_timeout = 5000')
+    db.exec('PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = 1')
     return Number(db.prepare(query).run(...args).lastInsertRowid)
   } finally {
     db.close()
@@ -61,6 +61,7 @@ test.beforeAll(async ({ playwright, baseURL }) => {
 })
 test.afterAll(() => {
   sql(`DELETE FROM queue_items`)
+  sql(`DELETE FROM media_items WHERE title IN ('Slow Film', 'Pack Show', 'Kept Film')`)
   sql(`DELETE FROM download_clients WHERE name LIKE 'Watch %'`)
   box.stop()
   rmSync(films, { recursive: true, force: true })
@@ -104,8 +105,10 @@ test('an MKV plays while it downloads, waits when it catches up, and carries on 
   const before = await at(page)
   await plays(page, before + 1)
   await page.getByRole('button', { name: 'Open the library copy' }).click()
-  await expect(page).toHaveURL(new RegExp(`/play/${file}\\?t=\\d+$`))
-  expect(Number(new URL(page.url()).searchParams.get('t'))).toBeGreaterThanOrEqual(Math.floor(before + 1))
+  // The library player goes on from there without asking, and then drops ?t= so that a reload does not go back.
+  await expect(page).toHaveURL(new RegExp(`/play/${file}(\\?|$)`))
+  await plays(page, before + 1)
+  await expect(page).toHaveURL(`/play/${file}`)
 
   // Opened afresh, an imported download is simply the library file.
   await page.goto(`/watch/${id}`)
@@ -172,6 +175,64 @@ test('a playback session that has ended is started again from the same place', a
   expect(await at(page)).toBeLessThan(40)
 })
 
+test('a film begun while it downloads is carried on later, there or from the library', async ({ page }) => {
+  test.setTimeout(150_000)
+  const mkv = film('Kept.Film.2024.mkv', '-t', '100')
+  test.skip(!mkv, 'ffmpeg with VP9 is not installed')
+  box.add('aa10', 'Kept.Film.2024.mkv', mkv!)
+  box.arrive('aa10', 0, 0.85)
+  const item = sql(`INSERT INTO media_items (media_type, title, added_at, updated_at) VALUES ('movie', 'Kept Film', ?, ?)`, now(), now())
+  const id = queue(client, 'aa10', 'Kept.Film.2024.1080p', item)
+  await page.goto(`/watch/${id}`)
+  await plays(page, 1)
+
+  // The library player's keys and buttons.
+  const video = page.locator('video')
+  await expect(page.getByText(/You can skip as far as 1:[12]\d of 1:40/)).toBeVisible()
+  await page.keyboard.press('9')
+  await expect(page.getByText('That part has not arrived yet')).toBeVisible()
+  expect(await at(page)).toBeLessThan(60)
+  await page.keyboard.press('7')
+  await plays(page, 70)
+  await page.getByLabel('Speed').selectOption('0.5')
+  expect(await video.evaluate((v: HTMLVideoElement) => v.playbackRate)).toBe(0.5)
+  await page.getByLabel('Speed').selectOption('1')
+  await page.locator('h1').click()
+  const kept = page.waitForResponse((r) => r.url().endsWith(`/library/${item}/position`) && r.status() === 204)
+  await page.keyboard.press('k')
+  await kept
+  expect(await video.evaluate((v: HTMLVideoElement) => v.paused)).toBe(true)
+
+  // Come back while it is still downloading, with the keys switched off.
+  await page.evaluate(() => localStorage.setItem('marrow.shortcuts', '0'))
+  await page.goto(`/watch/${id}`)
+  await expect(page.getByText(/You stopped at 1:1\d of 1:40/)).toBeVisible()
+  await expect(video).toHaveCount(0)
+  await page.getByRole('button', { name: /^Resume from 1:1\d$/ }).click()
+  await plays(page, 70)
+  await expect(page.getByRole('button', { name: 'Full screen' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Keyboard shortcuts' })).toHaveCount(0)
+  await page.locator('h1').click()
+  await page.keyboard.press('m')
+  await page.keyboard.press('3')
+  await page.waitForTimeout(500)
+  expect(await video.evaluate((v: HTMLVideoElement) => v.muted)).toBe(false)
+  expect(await at(page)).toBeGreaterThan(69)
+
+  // Imported: the library copy knows the place, and ?t= overrides it.
+  await page.goto('/')
+  box.arrive('aa10', 0.85, 1)
+  const file = sql(`INSERT INTO media_files (media_item_id, storage_backend_id, storage_key, size_bytes, created_at) VALUES (?, 1, ?, ?, ?)`, item, join(box.dir, 'Kept.Film.2024.mkv'), mkv!.length, now())
+  sql(`UPDATE queue_items SET status = 'imported' WHERE id = ?`, id)
+  await page.goto(`/watch/${id}`)
+  await expect(page).toHaveURL(`/play/${file}`)
+  await expect(page.getByRole('button', { name: /^Resume from 1:1\d$/ })).toBeVisible()
+  await page.goto(`/play/${file}?t=40`)
+  await plays(page, 40)
+  expect(await at(page)).toBeLessThan(60)
+  await expect(page).toHaveURL(`/play/${file}`)
+})
+
 test('a cancelled download says so instead of ending as if it were whole', async ({ page }) => {
   test.setTimeout(90_000)
   const mkv = film('Gone.Film.2024.mkv')
@@ -210,18 +271,27 @@ test('a season pack is watched one episode at a time, from its page too', async 
   const item = sql(`INSERT INTO media_items (media_type, title, added_at, updated_at) VALUES ('tv', 'Pack Show', ?, ?)`, now(), now())
   const season = sql(`INSERT INTO seasons (media_item_id, season_number) VALUES (?, 1)`, item)
   const eps = [1, 2].map((n) => sql(`INSERT INTO episodes (media_item_id, season_id, season_number, episode_number, title) VALUES (?, ?, 1, ?, ?)`, item, season, n, `Part ${n}`))
-  const id = queue(client, 'aa04', 'Pack.Show.S01', item, eps)
+  box.add('aa11', 'Nameless.mkv', Buffer.alloc(200_000, 1))
+  const id = queue(client, 'aa11', 'Pack.Show.S01', item, eps)
   await page.goto(`/library/${item}`)
+  // Beside the download too, and on a phone only there: the episode rows have no room.
+  await expect(page.getByRole('button', { name: 'Watch now: Pack.Show.S01' })).toBeVisible()
   await expect(page.getByRole('link', { name: 'Watch now' })).toHaveAttribute('href', `/watch/${id}`)
   if (!(await page.getByRole('button', { name: /Watch S01E02 now/ }).isVisible())) await page.getByRole('button', { name: /Season 1/ }).first().click()
+  await expect(page.getByRole('button', { name: /Watch S01E02 now/ })).toBeVisible()
+  await page.setViewportSize({ width: 390, height: 844 })
+  await expect(page.getByRole('button', { name: /Watch S01E02 now/ })).toBeHidden()
+  await expect(page.getByRole('button', { name: 'Watch now: Pack.Show.S01' })).toBeVisible()
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
+  await page.setViewportSize({ width: 1360, height: 860 })
   await page.getByRole('button', { name: /Watch S01E02 now/ }).click()
   await expect(page).toHaveURL(`/watch/${id}?season=1&episode=2`)
   await expect(page.getByRole('heading', { level: 1, name: 'Pack Show · S01E02 · Part 2' })).toBeVisible()
   await expect(page).toHaveTitle('Pack Show · S01E02 · Part 2 - Marrow')
   // The one file there does not say which episode it is, so it is not played as if it did.
   await expect(page.getByText('Marrow could not tell which file in this download is S01E02.')).toBeVisible()
-  await page.getByRole('button', { name: 'Later.Film.2024.mkv' }).click()
-  await expect(page.getByLabel('File, chosen by you')).toHaveValue('Later.Film.2024.mkv')
+  await page.getByRole('button', { name: 'Nameless.mkv' }).click()
+  await expect(page.getByLabel('File, chosen by you')).toHaveValue('Nameless.mkv')
   await page.getByLabel('Episode').selectOption({ label: 'S01E01 · Part 1' })
   await expect(page).toHaveURL(`/watch/${id}?season=1&episode=1`)
   await page.goto(`/watch/${id}`)

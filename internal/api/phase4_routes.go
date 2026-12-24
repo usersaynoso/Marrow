@@ -25,7 +25,7 @@ import (
 )
 
 func (s *Server) phase4Routes() {
-	s.deleteItemFiles = s.Files.DeleteItemFiles
+	s.deleteItemFiles = func(ctx context.Context, itemID int64) error { return s.Files.DeleteItemFiles(byUser(ctx), itemID) }
 	// ffmpeg reads remote files through this; the token is its credential.
 	s.mux.HandleFunc("GET /api/v1/internal/raw/{token}", s.Files.ServeRaw)
 	s.storageRoutes()
@@ -34,6 +34,14 @@ func (s *Server) phase4Routes() {
 	s.mediaServerRoutes()
 	s.playerRoutes()
 	s.phase5Routes()
+}
+
+// byUser names the signed-in user to the file service, for the history.
+func byUser(ctx context.Context) context.Context {
+	if p, _ := ctx.Value(principalKey).(*auth.Principal); p != nil {
+		return mediafiles.WithActor(ctx, p.Username)
+	}
+	return ctx
 }
 
 // jsonRaw passes a stored JSON column through as JSON rather than a string.
@@ -463,7 +471,7 @@ func (s *Server) trashRoutes() {
 		if err != nil {
 			return err
 		}
-		fileID, err := s.Files.Restore(r.Context(), id)
+		fileID, err := s.Files.Restore(byUser(r.Context()), id)
 		if err != nil {
 			return errf(http.StatusConflict, "%v", err)
 		}
@@ -481,14 +489,14 @@ func (s *Server) trashRoutes() {
 		if err != nil {
 			return err
 		}
-		if err := s.Files.Purge(r.Context(), id); err != nil {
+		if err := s.Files.Purge(byUser(r.Context()), id); err != nil {
 			return errf(http.StatusBadGateway, "%v", err)
 		}
 		s.audit(r, "trash.purge", fmt.Sprint(id), nil)
 		return noContent(w)
 	})
 	s.handle("DELETE /api/v1/trash", auth.RoleAdmin, func(w http.ResponseWriter, r *http.Request) error {
-		n, err := s.Files.EmptyTrash(r.Context())
+		n, err := s.Files.EmptyTrash(byUser(r.Context()))
 		s.audit(r, "trash.empty", "", map[string]any{"files": n})
 		if err != nil {
 			return errf(http.StatusBadGateway, "%d files were deleted, then: %v", n, err)
@@ -508,7 +516,7 @@ func (s *Server) trashRoutes() {
 		if block {
 			rel, block = s.Engine.ReleaseOfFile(r.Context(), id)
 		}
-		if err := s.Files.Trash(r.Context(), id, "deleted"); err != nil {
+		if err := s.Files.Remove(byUser(r.Context()), id, mediafiles.Removal{Reason: "deleted", Blocked: block}); err != nil {
 			if errors.Is(err, mediafiles.ErrNoFile) {
 				return errNotFound
 			}
@@ -658,7 +666,26 @@ func (s *Server) playerRoutes() {
 		if row, found, _ := s.DB.Row(r.Context(), `SELECT e.season_number, e.episode_number, e.title FROM media_files f JOIN episodes e ON e.id = f.episode_id WHERE f.id = ?`, id); found {
 			episode = row
 		}
-		return ok(w, map[string]any{"playback": p, "subtitles": tracks, "episode": episode})
+		out := map[string]any{"playback": p, "subtitles": tracks, "episode": episode, "previous": nil, "next": nil}
+		if episode != nil {
+			prev, next, err := s.Player.Neighbours(r.Context(), id)
+			if err != nil {
+				return err
+			}
+			if prev != nil {
+				out["previous"] = prev
+			}
+			if next != nil {
+				out["next"] = next
+			}
+		}
+		var poster string
+		_ = s.DB.QueryRowContext(r.Context(), `SELECT poster_url FROM media_items WHERE id = ?`, p.ItemID).Scan(&poster)
+		out["poster_url"] = poster
+		if out["position"], err = s.positionIn(r, p.ItemID, id); err != nil {
+			return err
+		}
+		return ok(w, out)
 	})
 	s.handle("GET /api/v1/files/{id}/stream", auth.RoleViewer, func(w http.ResponseWriter, r *http.Request) error {
 		id, err := pathID(r, "id")
@@ -673,18 +700,19 @@ func (s *Server) playerRoutes() {
 			return err
 		}
 		var in struct {
-			Audio *int `json:"audio"`
+			Audio *int    `json:"audio"`
+			Start float64 `json:"start"` // where to begin, in seconds
 		}
 		_ = decode(r, &in)
 		audio := -1
 		if in.Audio != nil {
 			audio = *in.Audio
 		}
-		session, err := s.Player.HLSStart(r.Context(), id, audio)
+		session, start, err := s.Player.HLSStartAt(r.Context(), id, audio, in.Start)
 		if err != nil {
 			return playErr(err)
 		}
-		return ok(w, map[string]any{"session": session, "url": fmt.Sprintf("/api/v1/files/%d/hls/%s/index.m3u8", id, session)})
+		return ok(w, map[string]any{"session": session, "start": start, "reached": s.Player.HLSReached(session), "url": fmt.Sprintf("/api/v1/files/%d/hls/%s/index.m3u8", id, session)})
 	})
 	s.handle("GET /api/v1/files/{id}/hls/{session}/{name}", auth.RoleViewer, func(w http.ResponseWriter, r *http.Request) error {
 		s.Player.HLSServe(w, r, r.PathValue("session"), r.PathValue("name"))

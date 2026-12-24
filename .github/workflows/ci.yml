@@ -100,6 +100,13 @@ jobs:
         working-directory: web
       - run: npx playwright install --with-deps chromium
         working-directory: web
+      # The player and watch tests make their own films with it, and skip
+      # themselves without it.
+      - name: Install ffmpeg
+        run: |
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+          ffmpeg -hide_banner -encoders | grep -w libvpx-vp9
+          ffmpeg -hide_banner -encoders | grep -w libopus
       - run: npx playwright test
         working-directory: web
         env:

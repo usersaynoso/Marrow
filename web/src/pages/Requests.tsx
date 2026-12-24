@@ -1,13 +1,13 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Check, Inbox, Plus, Trash2, X } from 'lucide-react'
+import { Check, CheckCheck, Inbox, Plus, Trash2, X } from 'lucide-react'
 import { useState } from 'react'
 import { Link } from 'react-router'
 
-import { api, errorMessage } from '@/lib/api'
+import { api, ApiError, errorMessage } from '@/lib/api'
 import { fmtAgo } from '@/lib/format'
 import { useMe } from '@/lib/session'
 import type { MediaRequest } from '@/lib/types'
-import { Badge, Button, Empty, ErrorNote, Field, IconButton, Input, PageHeader, Panel, Pill, Spinner } from '@/ui/kit'
+import { Badge, Button, Checkbox, Empty, ErrorNote, Field, IconButton, Input, PageHeader, Panel, Pill, Spinner } from '@/ui/kit'
 import { Poster } from '@/ui/media'
 import { Modal } from '@/ui/overlay'
 import { notify } from '@/ui/toast'
@@ -15,13 +15,17 @@ import { notify } from '@/ui/toast'
 type Quota = { limit: number; days: number; used: number; remaining: number; auto_approve: boolean }
 
 const tone = { pending: 'warn', approved: 'accent', available: 'good', denied: 'bad', failed: 'bad' } as const
+const states = ['pending', 'approved', 'available', 'denied', 'failed'] as const
+const pillName = { pending: 'Needs a decision', approved: 'Approved', available: 'Available', denied: 'Denied', failed: 'Failed' } as const
 const label = { pending: 'Waiting for approval', approved: 'Approved', available: 'Available', denied: 'Denied', failed: 'Failed' } as const
 
 export function Requests() {
   const { can, account } = useMe()
   const qc = useQueryClient()
   const editor = can('editor')
-  const [filter, setFilter] = useState<'all' | 'pending' | 'mine'>(editor ? 'pending' : 'all')
+  const [filter, setFilter] = useState<'all' | MediaRequest['status']>(editor ? 'pending' : 'all')
+  const [mine, setMine] = useState(false)
+  const [approving, setApproving] = useState(false)
   const q = useQuery({ queryKey: ['requests'], queryFn: () => api.get<MediaRequest[]>('/requests') })
   const quota = useQuery({ queryKey: ['quota'], queryFn: () => api.get<Quota>('/requests/quota') })
   const [denying, setDenying] = useState<MediaRequest | null>(null)
@@ -40,9 +44,37 @@ export function Requests() {
     onError: (e) => notify.error(errorMessage(e)),
   })
 
-  const all = q.data ?? []
+  const everyone = q.data ?? []
+  const all = mine ? everyone.filter((r) => r.user_id === account?.id) : everyone
+  const count = (s: MediaRequest['status']) => all.filter((r) => r.status === s).length
   const pending = all.filter((r) => r.status === 'pending')
-  const rows = filter === 'pending' ? pending : filter === 'mine' ? all.filter((r) => r.user_id === account?.id) : all
+  const rows = filter === 'all' ? all : all.filter((r) => r.status === filter)
+
+  // One at a time, each looked up and added in turn. A title that cannot be
+  // added is passed over; anything else, such as TMDB being away, would fail
+  // for every one after it, so it stops there and leaves the rest waiting.
+  const approveAll = useMutation({
+    mutationFn: async (list: MediaRequest[]) => {
+      let done = 0
+      const failed: string[] = []
+      for (const r of list) {
+        try {
+          await api.post(`/requests/${r.id}/approve`)
+          done++
+        } catch (e) {
+          if (!(e instanceof ApiError) || (e.status !== 404 && e.status !== 409)) return { done, failed, stopped: `${r.title}: ${errorMessage(e)}` }
+          failed.push(r.title)
+        }
+      }
+      return { done, failed, stopped: '' }
+    },
+    onSuccess: ({ done, failed, stopped }) => {
+      if (done > 0) notify.success(done === 1 ? '1 request approved' : `${done} requests approved`)
+      if (stopped) notify.error('Stopped before the end', stopped)
+      if (failed.length > 0) notify.error(failed.length === 1 ? '1 request could not be approved' : `${failed.length} requests could not be approved`, failed.slice(0, 3).join(', '))
+    },
+    onSettled: () => (setApproving(false), refresh()),
+  })
 
   return (
     <div>
@@ -62,17 +94,29 @@ export function Requests() {
           </Button>
         }
       />
-      {editor && all.length > 0 && (
-        <div className="mb-5 flex flex-wrap gap-2">
-          <Pill active={filter === 'pending'} onClick={() => setFilter('pending')}>
-            Needs a decision{pending.length > 0 ? ` (${pending.length})` : ''}
-          </Pill>
+      {everyone.length > 0 && (
+        <div className="mb-5 flex flex-wrap items-center gap-2" role="group" aria-label="Show requests that are">
+          {states
+            .filter((s) => count(s) > 0 || s === filter || (editor && s === 'pending'))
+            .map((s) => (
+              <Pill key={s} active={filter === s} onClick={() => setFilter(s)}>
+                {editor || s !== 'pending' ? pillName[s] : 'Waiting'}
+                {count(s) > 0 ? ` (${count(s)})` : ''}
+              </Pill>
+            ))}
           <Pill active={filter === 'all'} onClick={() => setFilter('all')}>
-            All
+            All ({all.length})
           </Pill>
-          <Pill active={filter === 'mine'} onClick={() => setFilter('mine')}>
-            Mine
-          </Pill>
+          {editor && (
+            <div className="ml-auto flex flex-wrap items-center gap-3">
+              <Checkbox checked={mine} onChange={setMine} label="Only mine" />
+              {filter === 'pending' && pending.length > 1 && (
+                <Button size="sm" icon={<CheckCheck />} onClick={() => setApproving(true)}>
+                  Approve all {pending.length}
+                </Button>
+              )}
+            </div>
+          )}
         </div>
       )}
       {q.isLoading ? (
@@ -82,15 +126,15 @@ export function Requests() {
       ) : q.error ? (
         <ErrorNote>{errorMessage(q.error)}</ErrorNote>
       ) : rows.length === 0 ? (
-        <Empty icon={<Inbox />} title={filter === 'pending' ? 'Nothing waiting' : 'No requests yet'}>
+        <Empty icon={<Inbox />} title={filter === 'pending' ? 'Nothing waiting' : filter === 'all' ? 'No requests yet' : `No requests are ${filter}`}>
           {filter === 'pending' ? 'Every request has been dealt with.' : 'Requests appear here with their progress.'}
         </Empty>
       ) : (
         <Panel className="divide-y divide-line">
           {rows.map((r) => (
-            <div key={r.id} className="flex items-center gap-4 p-3.5">
+            <div key={r.id} className="flex flex-wrap items-center gap-x-4 gap-y-2.5 p-3.5">
               <Poster src={r.poster_url} title={r.title} type={r.media_type} className="w-12 shrink-0 rounded-lg" />
-              <div className="min-w-0 flex-1">
+              <div className="min-w-[60%] flex-1 sm:min-w-0">
                 <p className="truncate text-sm font-semibold">
                   {r.media_item_id ? (
                     <Link to={`/library/${r.media_item_id}`} className="hover:underline">
@@ -133,6 +177,32 @@ export function Requests() {
           ))}
         </Panel>
       )}
+      <Modal
+        open={approving}
+        onClose={() => setApproving(false)}
+        title={`Approve ${pending.length} requests?`}
+        footer={
+          <>
+            <Button variant="quiet" onClick={() => setApproving(false)}>
+              Cancel
+            </Button>
+            <Button variant="primary" loading={approveAll.isPending} onClick={() => approveAll.mutate(pending)}>
+              Approve all
+            </Button>
+          </>
+        }
+      >
+        <p className="mb-3 text-sm text-muted">Each one is added to the library and searched for straight away.</p>
+        <ul className="flex max-h-60 flex-col gap-1 overflow-y-auto text-sm">
+          {pending.map((r) => (
+            <li key={r.id} className="truncate">
+              {r.title}
+              {r.year > 0 && <span className="text-muted"> ({r.year})</span>}
+              <span className="text-muted"> · {r.requested_by}</span>
+            </li>
+          ))}
+        </ul>
+      </Modal>
       <Modal
         open={!!denying}
         onClose={() => setDenying(null)}

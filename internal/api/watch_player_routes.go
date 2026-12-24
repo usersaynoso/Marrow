@@ -224,6 +224,7 @@ func (f *watchFeeds) serve(w http.ResponseWriter, r *http.Request) {
 }
 
 type watchEpisode struct {
+	ID      int64  `json:"id"`
 	Season  int    `json:"season"`
 	Episode int    `json:"episode"`
 	Title   string `json:"title"`
@@ -233,13 +234,15 @@ type watchAbout struct {
 	ItemID   *int64         `json:"media_item_id"`
 	Title    string         `json:"title"`
 	Release  string         `json:"release_title"`
+	Poster   string         `json:"poster_url"`
+	Kind     string         `json:"media_type"`
 	Status   string         `json:"status"`
 	Episodes []watchEpisode `json:"episodes"` // what the download covers; empty for a film
 	FileID   int64          `json:"file_id"`  // its file in the library once imported, else 0
 }
 
 func (s *Server) watchAbout(ctx context.Context, id int64, season, episode int) (*watchAbout, error) {
-	row, found, err := s.DB.Row(ctx, `SELECT q.media_item_id, COALESCE(m.title, '') AS title, q.release_title, q.status, q.episode_ids FROM queue_items q LEFT JOIN media_items m ON m.id = q.media_item_id WHERE q.id = ?`, id)
+	row, found, err := s.DB.Row(ctx, `SELECT q.media_item_id, COALESCE(m.title, '') AS title, COALESCE(m.poster_url, '') AS poster_url, COALESCE(m.media_type, '') AS media_type, q.release_title, q.status, q.episode_ids FROM queue_items q LEFT JOIN media_items m ON m.id = q.media_item_id WHERE q.id = ?`, id)
 	if err != nil {
 		return nil, err
 	}
@@ -247,7 +250,7 @@ func (s *Server) watchAbout(ctx context.Context, id int64, season, episode int) 
 		return nil, errf(http.StatusNotFound, "That download is no longer in the queue.")
 	}
 	str := func(k string) string { v, _ := row[k].(string); return v }
-	a := &watchAbout{Title: str("title"), Release: str("release_title"), Status: str("status"), Episodes: []watchEpisode{}}
+	a := &watchAbout{Title: str("title"), Release: str("release_title"), Poster: str("poster_url"), Kind: str("media_type"), Status: str("status"), Episodes: []watchEpisode{}}
 	if n, ok := row["media_item_id"].(int64); ok {
 		a.ItemID = &n
 	}
@@ -258,14 +261,14 @@ func (s *Server) watchAbout(ctx context.Context, id int64, season, episode int) 
 		for i, v := range ids {
 			args[i] = v
 		}
-		rows, err := s.DB.QueryContext(ctx, `SELECT season_number, episode_number, title FROM episodes WHERE id IN (`+strings.TrimSuffix(strings.Repeat("?,", len(ids)), ",")+`) ORDER BY season_number, episode_number`, args...)
+		rows, err := s.DB.QueryContext(ctx, `SELECT id, season_number, episode_number, title FROM episodes WHERE id IN (`+strings.TrimSuffix(strings.Repeat("?,", len(ids)), ",")+`) ORDER BY season_number, episode_number`, args...)
 		if err != nil {
 			return nil, err
 		}
 		defer rows.Close()
 		for rows.Next() {
 			var e watchEpisode
-			if err := rows.Scan(&e.Season, &e.Episode, &e.Title); err != nil {
+			if err := rows.Scan(&e.ID, &e.Season, &e.Episode, &e.Title); err != nil {
 				return nil, err
 			}
 			a.Episodes = append(a.Episodes, e)

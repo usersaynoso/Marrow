@@ -6,13 +6,14 @@ Marrow's own web player does this with a **Watch now** button. The first part of
 
 ## In Marrow
 
-**Watch now** is on each download under Activity, Queue, and on a title's page while something is downloading for it: beside the title, and beside each episode. It needs the editor or admin role, like the queue itself.
+**Watch now** is on each download under Activity, Queue, and on a title's page while something is downloading for it: beside the title, beside each download, and beside each episode (not on a phone, where the rows are too narrow). It needs the editor or admin role, like the queue itself.
 
 It opens a page that asks the download client for the start of the video first, shows how much has arrived, and plays as soon as it can. If the download holds several episodes, you choose one and Marrow asks for that one first. If no file name matches that episode, Marrow says so and lets you pick the file. It never plays a different one in its place. A paused download is resumed.
 
 - **If you catch up with the download, the video waits** and then carries on by itself. If it is arriving more slowly than it plays, the page says so, and about how long to leave it to watch without pauses.
 - **You can skip as far as the download has got.** The page shows how far that is.
-- **When it finishes and is imported, it keeps playing.** A button opens the copy in your library. An imported download opened afresh goes straight to the library player.
+- **When it finishes and is imported, it keeps playing.** A button opens the copy in your library at the same place. An imported download opened afresh goes straight to the library player.
+- **Your place is kept,** when Marrow knows which film or episode it is. You can carry on later, here or from your library. The keys, speed, volume and full screen work as they do in the library player.
 - **If the download is cancelled,** playback stops and says why.
 
 Nothing is re-encoded. Almost everything is repackaged for the browser by ffmpeg as it arrives, which works for an MKV and needs only the start of the file. This keeps a second copy of what has arrived in Marrow's cache folder until a few minutes after you stop watching (45 minutes once all of it is repackaged). If that would leave the disk with too little room (a twentieth of it, at least 2 GiB and at most 10), Marrow does not start, or stops and clears the copy away, and the page says so. Marrow cannot read free space on Windows, so it does not check there. An MP4 with its index at the end is played as it is, because its index has been fetched already.

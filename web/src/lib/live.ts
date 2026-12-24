@@ -7,12 +7,13 @@ import { useEffect } from 'react'
 import { notify } from '@/ui/toast'
 
 const refresh: Record<string, string[][]> = {
-  media: [['library'], ['item'], ['wanted'], ['calendar'], ['home']],
+  media: [['library'], ['item'], ['wanted'], ['calendar'], ['home'], ['history']],
   request: [['requests'], ['quota'], ['discover'], ['home']],
   health: [['portal'], ['health'], ['home']],
   queue: [['queue'], ['home'], ['item'], ['history'], ['blocklist']],
   task: [['tasks']],
   tunnel: [['tunnel']],
+  watched: [['watched'], ['continue']],
 }
 
 type Listener = (data: unknown) => void

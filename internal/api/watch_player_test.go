@@ -358,7 +358,7 @@ func TestWatchAboutNamesTheEpisodesAndTheLibraryFile(t *testing.T) {
 	}
 	// While it downloads, a file already in the library is an older copy.
 	a := about("?season=1&episode=2")
-	if a.Title != "Show" || a.ItemID == nil || *a.ItemID != item || a.FileID != 0 || len(a.Episodes) != 2 || a.Episodes[1] != (watchEpisode{1, 2, "Part 2"}) {
+	if a.Title != "Show" || a.Kind != "tv" || a.ItemID == nil || *a.ItemID != item || a.FileID != 0 || len(a.Episodes) != 2 || a.Episodes[1] != (watchEpisode{two, 1, 2, "Part 2"}) {
 		t.Fatalf("about: %+v", a)
 	}
 	insertStatus := func(s string) { _, _ = db.ExecContext(ctx, `UPDATE queue_items SET status = ? WHERE id = ?`, s, id) }
