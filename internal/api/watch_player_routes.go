@@ -114,6 +114,9 @@ func (s *Server) watchPlayerRoutes() {
 			return ok(w, map[string]any{"ready": false, "url": ""})
 		}
 		session, ready, err := s.Player.LiveHLS(r.Context(), live(id, season, episode, st), audio, watchPatience)
+		if errors.Is(err, player.ErrNoSpace) {
+			return errf(http.StatusInsufficientStorage, "%v", err)
+		}
 		if err != nil {
 			return playErr(watchErr(err))
 		}

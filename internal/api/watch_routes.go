@@ -40,6 +40,23 @@ func (s *Server) watchRoutes() {
 		}
 		return writeJSONOK(w, st)
 	})
+	// Which file an episode is, when Marrow could not tell.
+	s.handle("POST /api/v1/queue/{id}/watch/choose", auth.RoleEditor, func(w http.ResponseWriter, r *http.Request) error {
+		id, season, episode, err := watchTarget(r)
+		if err != nil {
+			return err
+		}
+		var in struct {
+			File string `json:"file"`
+		}
+		if err := decode(r, &in); err != nil {
+			return err
+		}
+		if err := s.Watch.Choose(r.Context(), id, season, episode, in.File); err != nil {
+			return watchErr(err)
+		}
+		return noContent(w)
+	})
 	// The bytes, by Range. http.ServeContent cannot do this: the file has
 	// holes, and its size may not be known yet.
 	s.handle("GET /api/v1/queue/{id}/watch/stream", auth.RoleEditor, func(w http.ResponseWriter, r *http.Request) error {

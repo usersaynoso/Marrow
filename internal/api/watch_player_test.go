@@ -185,17 +185,18 @@ func TestWebPlayerWatchesAnMKVWhileItDownloads(t *testing.T) {
 	if bytes.Contains(list().body, []byte("ENDLIST")) {
 		t.Fatal("it called an unfinished film finished")
 	}
-	// It finishes, is imported and leaves the client: playback carries on.
+	// It finishes, is imported and then leaves the client, in the order Marrow
+	// does it: playback carries on.
 	box.arrive(t, 0.7, 1)
 	if err := os.Rename(filepath.Join(box.dir, box.name), filepath.Join(box.dir, "library.mkv")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.app.DB.ExecContext(context.Background(), `UPDATE queue_items SET status = 'imported' WHERE id = ?`, id); err != nil {
 		t.Fatal(err)
 	}
 	box.mu.Lock()
 	box.gone = true
 	box.mu.Unlock()
-	if _, err := e.app.DB.ExecContext(context.Background(), `UPDATE queue_items SET status = 'imported' WHERE id = ?`, id); err != nil {
-		t.Fatal(err)
-	}
 	eventually(t, "the playlist is finished", func() bool { return bytes.Contains(list().body, []byte("ENDLIST")) })
 	if secs := playlistSeconds(list().body); secs < 59 || secs > 61 {
 		t.Fatalf("the whole film is %.1f seconds", secs)
@@ -263,11 +264,49 @@ func TestWebPlayerWatchesAnMP4(t *testing.T) {
 	})
 }
 
+func TestWebPlayerSaysWhenTheDiskIsTooFull(t *testing.T) {
+	e, box, base, _ := watchEnv(t, "Film.2024.mkv")
+	box.arrive(t, 0, 0.5)
+	e.app.Player.Free = func(context.Context, string) (int64, int64, error) { return 1 << 30, 100 << 30, nil }
+	r := e.do("POST", base+"/hls", map[string]any{}, nil)
+	if r.code != http.StatusInsufficientStorage || !bytes.Contains(r.body, []byte("not enough free space on Marrow's data disk")) {
+		t.Fatalf("hls: %d %s", r.code, r.body)
+	}
+}
+
+func TestWebPlayerAsksWhichFileAnEpisodeIs(t *testing.T) {
+	e, box, base, id := watchEnv(t, "Mystery.mkv")
+	box.arrive(t, 0, 0.5)
+	// What matters is that the download covers several episodes.
+	if _, err := e.app.DB.ExecContext(context.Background(), `UPDATE queue_items SET episode_ids = '[1,2]' WHERE id = ?`, id); err != nil {
+		t.Fatal(err)
+	}
+	q := "?season=2&episode=5"
+	r := e.do("GET", base+q, nil, nil)
+	if !bytes.Contains(r.body, []byte(`"unsure":true`)) || !bytes.Contains(r.body, []byte("Marrow could not tell which file in this download is S02E05.")) {
+		t.Fatalf("status: %d %s", r.code, r.body)
+	}
+	var h hlsReply
+	if e.do("POST", base+"/hls"+q, map[string]any{}, nil).json(t, &h); h.Ready {
+		t.Fatal("it played something anyway")
+	}
+	if r := e.do("POST", base+"/choose"+q, map[string]any{"file": "Other.mkv"}, nil); r.code != http.StatusBadRequest {
+		t.Fatalf("a file that is not there: %d", r.code)
+	}
+	if r := e.do("POST", base+"/choose"+q, map[string]any{"file": "Mystery.mkv"}, nil); r.code != http.StatusNoContent {
+		t.Fatalf("choose: %d %s", r.code, r.body)
+	}
+	e.do("POST", base+"/hls"+q, map[string]any{}, nil).json(t, &h)
+	if !h.Ready {
+		t.Fatal("not ready once chosen")
+	}
+}
+
 func TestWatchPlayerRoutesNeedAnEditorAndAFeedItsToken(t *testing.T) {
 	e := newEnv(t)
 	e.setup()
 	who := e.as(auth.RoleRequester)
-	for _, rt := range [][2]string{{"GET", "/about"}, {"GET", "/playback"}, {"POST", "/hls"}, {"GET", "/file"}, {"GET", "/hls/x/index.m3u8"}} {
+	for _, rt := range [][2]string{{"GET", "/about"}, {"GET", "/playback"}, {"POST", "/hls"}, {"POST", "/choose"}, {"GET", "/file"}, {"GET", "/hls/x/index.m3u8"}} {
 		if r := who.do(rt[0], "/api/v1/queue/1/watch"+rt[1], nil, nil); r.code != http.StatusForbidden {
 			t.Errorf("%s as a requester: %d, want 403", rt[1], r.code)
 		}

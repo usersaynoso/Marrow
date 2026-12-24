@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/usersaynoso/marrow/internal/mediainfo"
+	"github.com/usersaynoso/marrow/internal/storage"
 )
 
 // Live is a video that is still being downloaded. ffmpeg reads it through an
@@ -35,6 +36,58 @@ type Feed struct {
 	Done func()
 	// Err says why the feed was cut short, or returns nil.
 	Err func() error
+}
+
+// ErrNoSpace means repackaging would leave Marrow's data disk too full.
+var ErrNoSpace = errors.New("There is not enough free space on Marrow's data disk to repackage this. It can be watched once it has finished. To watch it sooner, free some space there.")
+
+const spaceEvery = 5 * time.Second
+
+// roomFor reports whether more bytes can be written to the cache and still
+// leave the disk some room: a twentieth of it, but at least 2 GiB and at most
+// 10. Where the free space cannot be read, it is taken to be enough.
+func (s *Service) roomFor(more int64) bool {
+	look := s.Free
+	if look == nil {
+		look = storage.FreeAt
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	free, total, err := look(ctx, s.CacheDir)
+	if err != nil || total <= 0 {
+		return true
+	}
+	return free-more >= min(max(total/20, 2<<30), 10<<30)
+}
+
+// guard stops a live session, and clears away what it wrote, if the disk
+// runs low. The download itself is probably filling the same one.
+func (s *Service) guard(se *session, every time.Duration) {
+	tick := time.NewTicker(every)
+	defer tick.Stop()
+	for {
+		select {
+		case <-se.done:
+			return
+		case <-tick.C:
+			if s.roomFor(0) {
+				continue
+			}
+			se.full.Store(true)
+			s.discard(se)
+			return
+		}
+	}
+}
+
+// discard ends a session, unless something else already has.
+func (s *Service) discard(se *session) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.sessions[se.id] == se {
+		delete(s.sessions, se.id)
+		s.stop(se)
+	}
 }
 
 // ErrNotYet means too little has arrived to say what the video is.
@@ -153,12 +206,7 @@ func (s *Service) LiveHLS(ctx context.Context, l *Live, audio int, wait time.Dur
 			failure = errors.New("ffmpeg produced nothing to play")
 		}
 		if failure != nil {
-			s.mu.Lock()
-			if s.sessions[se.id] == se {
-				delete(s.sessions, se.id)
-				s.stop(se)
-			}
-			s.mu.Unlock()
+			s.discard(se)
 			return "", false, failure
 		}
 		select {
@@ -190,6 +238,10 @@ func (s *Service) liveSession(l *Live, info *mediainfo.Info, audioIdx int) (*ses
 		delete(s.sessions, id)
 		s.stop(se)
 	}
+	_ = os.MkdirAll(s.CacheDir, 0o750) // so that its disk can be asked about
+	if !s.roomFor(l.Size) {
+		return nil, ErrNoSpace
+	}
 	raw := make([]byte, 12)
 	_, _ = rand.Read(raw)
 	id := hex.EncodeToString(raw)
@@ -205,12 +257,20 @@ func (s *Service) liveSession(l *Live, info *mediainfo.Info, audioIdx int) (*ses
 	se := s.launch(&session{id: id, key: key, dir: dir, release: feed.Done, live: feed}, info, audioIdx, feed.URL, l.liveInput())
 	s.sessions[id] = se
 	s.evictLocked()
+	every := s.spaceEvery
+	if every <= 0 {
+		every = spaceEvery
+	}
+	go s.guard(se, every)
 	return se, nil
 }
 
 // failure says why a session can go no further, or returns nil. ffmpeg takes
 // a cut connection for the end of the file, so the feed is asked first.
 func (se *session) failure() error {
+	if se.full.Load() {
+		return ErrNoSpace
+	}
 	if se.live != nil {
 		if err := se.live.Err(); err != nil {
 			return err

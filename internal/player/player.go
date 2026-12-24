@@ -23,6 +23,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/usersaynoso/marrow/internal/mediafiles"
@@ -37,6 +38,11 @@ type Service struct {
 	FFmpeg   string
 	FFprobe  string
 	CacheDir string // HLS segments are written here
+	// Free reports the space left where dir is, and the size of that disk.
+	// Nil means storage.FreeAt.
+	Free func(ctx context.Context, dir string) (free, total int64, err error)
+
+	spaceEvery time.Duration // how often a live session checks it; tests shorten it
 
 	mu       sync.Mutex
 	sessions map[string]*session
@@ -201,6 +207,8 @@ type session struct {
 	live *Feed
 	// played is true once there was something to play.
 	played bool
+	// full is set when it was stopped to leave the disk some room.
+	full atomic.Bool
 }
 
 func (se *session) finished() bool {
@@ -467,7 +475,9 @@ func (s *Service) Reap(context.Context) error {
 	now := time.Now()
 	for id, se := range s.sessions {
 		idle := now.Sub(se.last)
-		if (se.finished() && idle > 45*time.Minute) || (!se.finished() && idle > 3*time.Minute) {
+		// One whose download was cancelled has nothing to come back to.
+		dead := se.live != nil && se.failure() != nil
+		if dead || (se.finished() && idle > 45*time.Minute) || (!se.finished() && idle > 3*time.Minute) {
 			delete(s.sessions, id)
 			s.stop(se)
 		}

@@ -101,9 +101,11 @@ test('an MKV plays while it downloads, waits when it catches up, and carries on 
   const file = sql(`INSERT INTO media_files (media_item_id, storage_backend_id, storage_key, size_bytes, created_at) VALUES (?, 1, ?, ?, ?)`, item, join(box.dir, 'Slow.Film.2024.mkv'), mkv!.length, now())
   sql(`UPDATE queue_items SET status = 'imported' WHERE id = ?`, id)
   await expect(page.getByText('This has finished and is now in your library.')).toBeVisible({ timeout: 25_000 })
-  await expect(page.getByRole('link', { name: 'Open the library copy' })).toHaveAttribute('href', `/play/${file}`)
   const before = await at(page)
   await plays(page, before + 1)
+  await page.getByRole('button', { name: 'Open the library copy' }).click()
+  await expect(page).toHaveURL(new RegExp(`/play/${file}\\?t=\\d+$`))
+  expect(Number(new URL(page.url()).searchParams.get('t'))).toBeGreaterThanOrEqual(Math.floor(before + 1))
 
   // Opened afresh, an imported download is simply the library file.
   await page.goto(`/watch/${id}`)
@@ -215,6 +217,11 @@ test('a season pack is watched one episode at a time, from its page too', async 
   await page.getByRole('button', { name: /Watch S01E02 now/ }).click()
   await expect(page).toHaveURL(`/watch/${id}?season=1&episode=2`)
   await expect(page.getByRole('heading', { level: 1, name: 'Pack Show · S01E02 · Part 2' })).toBeVisible()
+  await expect(page).toHaveTitle('Pack Show · S01E02 · Part 2 - Marrow')
+  // The one file there does not say which episode it is, so it is not played as if it did.
+  await expect(page.getByText('Marrow could not tell which file in this download is S01E02.')).toBeVisible()
+  await page.getByRole('button', { name: 'Later.Film.2024.mkv' }).click()
+  await expect(page.getByLabel('File, chosen by you')).toHaveValue('Later.Film.2024.mkv')
   await page.getByLabel('Episode').selectOption({ label: 'S01E01 · Part 1' })
   await expect(page).toHaveURL(`/watch/${id}?season=1&episode=1`)
   await page.goto(`/watch/${id}`)

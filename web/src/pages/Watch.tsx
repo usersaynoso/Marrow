@@ -4,7 +4,7 @@
 // (nearly everything else). Both read a file that is still growing, so
 // catching up with the download is a wait here and never the end of the film.
 
-import { useQuery } from '@tanstack/react-query'
+import { useMutation, useQuery } from '@tanstack/react-query'
 import Hls from 'hls.js'
 import { ArrowLeft, ChevronRight, Hourglass, Library, RotateCw, TriangleAlert } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
@@ -16,6 +16,7 @@ import { useTopic } from '@/lib/live'
 import { plan, trackLabel, type Mode, type Playback } from '@/pages/Player'
 import { Button, ErrorNote, Field, Note, Panel, Select, Spinner } from '@/ui/kit'
 import { PageTitle } from '@/ui/title'
+import { notify } from '@/ui/toast'
 
 type WatchStatus = {
   ready: boolean
@@ -26,6 +27,10 @@ type WatchStatus = {
   complete: boolean
   downloaded: number
   reason: string
+  /** No file is plainly the episode asked for. */
+  unsure?: boolean
+  /** Names to choose from when unsure, and still given once one was chosen. */
+  files?: string[]
 }
 type Ep = { season: number; episode: number; title: string }
 type About = { media_item_id: number | null; title: string; release_title: string; status: string; episodes: Ep[]; file_id: number }
@@ -168,7 +173,7 @@ function GrowingVideo({ path, qs, mode, audio, at, complete, canSwap, onPlaying,
         hls.attachMedia(video)
       } catch (e) {
         // A refusal is final. Anything else may be the server restarting.
-        if (e instanceof ApiError && e.status < 500 && e.status !== 429) fail(errorMessage(e))
+        if (e instanceof ApiError && (e.status < 500 || e.status === 507) && e.status !== 429) fail(errorMessage(e))
         else again(errorMessage(e))
       }
     }
@@ -297,7 +302,7 @@ function Message({ icon, title, children, actions }: { icon: ReactNode; title: s
   )
 }
 
-function WatchOne({ id, qs, episode }: { id: string; qs: string; episode: [number, number] | null }) {
+function WatchOne({ id, qs, episode, onChosen }: { id: string; qs: string; episode: [number, number] | null; onChosen: () => void }) {
   const navigate = useNavigate()
   const path = `/queue/${id}/watch`
   // Filed under "queue", so it is read again whenever the queue changes.
@@ -358,6 +363,12 @@ function WatchOne({ id, qs, episode }: { id: string; qs: string; episode: [numbe
     return d
   }, [p, directReady, audio, fallback])
 
+  const choose = useMutation({
+    mutationFn: (file: string) => api.post(`${path}/choose${qs}`, { file }),
+    onSuccess: onChosen,
+    onError: (e) => notify.error('Could not choose that file', errorMessage(e)),
+  })
+
   // Download speed arrives on the event stream.
   const [speed, setSpeed] = useState(0)
   useTopic(
@@ -411,8 +422,10 @@ function WatchOne({ id, qs, episode }: { id: string; qs: string; episode: [numbe
       Try again
     </Button>
   )
+  // The position is read when the button is pressed, not when it is drawn.
+  const openLibrary = () => navigate(`/play/${about.file_id}${at.current >= 1 ? `?t=${Math.floor(at.current)}` : ''}`)
   const inLibrary = !!about.file_id && (
-    <Button variant="primary" icon={<Library />} to={`/play/${about.file_id}`}>
+    <Button variant="primary" icon={<Library />} onClick={openLibrary}>
       Play it from your library
     </Button>
   )
@@ -454,6 +467,28 @@ function WatchOne({ id, qs, episode }: { id: string; qs: string; episode: [numbe
         <p>{errorMessage(statusQ.error ?? playbackQ.error)}</p>
       </Message>
     )
+  } else if (st?.unsure) {
+    body = (
+      <Message icon={<TriangleAlert className="text-warn" />} title={st.reason}>
+        {st.files?.length ? (
+          <>
+            <p>Choose the file to play, or another episode below.</p>
+            <ul className="flex flex-col divide-y divide-line overflow-hidden rounded-xl border border-line">
+              {st.files.map((f) => (
+                <li key={f}>
+                  <button type="button" disabled={choose.isPending} onClick={() => choose.mutate(f)} className="flex w-full items-center gap-3 px-3 py-2.5 text-left text-ink hover:bg-ink/5 disabled:opacity-50">
+                    <span className="min-w-0 flex-1 break-all">{f}</span>
+                    <ChevronRight className="size-4 shrink-0 text-muted" />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </>
+        ) : (
+          <p>Its files have names that say nothing about what they are. It can be watched once it has finished and is in your library.</p>
+        )}
+      </Message>
+    )
   } else if (st && !st.streamable) {
     body = (
       <Message icon={<Hourglass className="text-muted" />} title="This can be watched once it has finished">
@@ -488,13 +523,13 @@ function WatchOne({ id, qs, episode }: { id: string; qs: string; episode: [numbe
       {playing && !!about.file_id && (
         <div className="flex flex-wrap items-center gap-3 rounded-xl bg-good/12 px-3 py-2">
           <p className="min-w-0 flex-1 text-[13px]">This has finished and is now in your library. You can carry on watching here.</p>
-          <Button size="sm" icon={<Library />} to={`/play/${about.file_id}`}>
+          <Button size="sm" icon={<Library />} onClick={openLibrary}>
             Open the library copy
           </Button>
         </div>
       )}
       {playing && !st?.complete && statusQ.error && <Note tone="warn">Marrow has lost track of this download: {errorMessage(statusQ.error)}</Note>}
-      {(about.episodes.length > 1 || (p && p.audio.length > 1)) && (
+      {(about.episodes.length > 1 || (p && p.audio.length > 1) || (!st?.unsure && !!st?.files?.length)) && (
         <div className="flex flex-wrap items-end gap-4">
           {about.episodes.length > 1 && (
             <Field label="Episode" className="min-w-64">
@@ -503,6 +538,15 @@ function WatchOne({ id, qs, episode }: { id: string; qs: string; episode: [numbe
                   <option key={code(e)} value={query(e)}>
                     {[code(e), e.title].filter(Boolean).join(' · ')}
                   </option>
+                ))}
+              </Select>
+            </Field>
+          )}
+          {!st?.unsure && !!st?.files?.length && (
+            <Field label="File, chosen by you" className="min-w-64">
+              <Select value={st.name} disabled={choose.isPending} onChange={(e) => choose.mutate(e.target.value)}>
+                {st.files.map((f) => (
+                  <option key={f}>{f}</option>
                 ))}
               </Select>
             </Field>
@@ -544,6 +588,7 @@ export function Watch() {
   const number = params.get('episode')
   const episode: [number, number] | null = season && number ? [Number(season), Number(number)] : null
   const qs = episode ? `?season=${encodeURIComponent(season!)}&episode=${encodeURIComponent(number!)}` : ''
-  // Another episode is another page: nothing carries over.
-  return <WatchOne key={id + qs} id={id} qs={qs} episode={episode} />
+  const [chosen, setChosen] = useState(0)
+  // Another episode, or another file, is another page: nothing carries over.
+  return <WatchOne key={`${id}${qs}#${chosen}`} id={id} qs={qs} episode={episode} onChosen={() => setChosen((n) => n + 1)} />
 }

@@ -50,6 +50,7 @@ func (a *App) watchRow(ctx context.Context, id int64) (*watch.Row, error) {
 	row.Paused = paused != 0
 	var ids []int64
 	_ = json.Unmarshal([]byte(episodes), &ids)
+	row.Pack = len(ids) > 1
 	if len(ids) == 1 {
 		// A row for exactly one episode: that is the file to choose when
 		// the caller names none.
