@@ -294,7 +294,7 @@ test('a very big library: drawn in steps, quick to filter, and changed in batche
   await expect(page.getByText('Disk space used: 4.09 TB')).toBeAttached()
   await page.getByLabel('Select all').check()
   await page.getByRole('button', { name: 'Monitor', exact: true }).click()
-  await expect(page.getByText('4500 updated')).toBeVisible()
+  await expect(page.getByText('4500 updated', { exact: true }).first()).toBeVisible()
   expect(sizes).toEqual([2000, 2000, 500])
 
   // A batch that is refused stops the rest, and says how far it got.

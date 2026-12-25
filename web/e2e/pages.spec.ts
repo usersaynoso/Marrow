@@ -52,7 +52,7 @@ test('a settings section opens at its top, with the list still in view', async (
   expect(await main.evaluate((el) => el.scrollTop)).toBeGreaterThan(0)
 
   // The list of sections stays on screen however far the page has scrolled.
-  const about = page.getByRole('link', { name: 'About' })
+  const about = page.getByRole('link', { name: 'About', exact: true })
   await about.scrollIntoViewIfNeeded()
   await about.click()
   await expect(page.getByRole('heading', { level: 1, name: 'About' })).toBeInViewport()
