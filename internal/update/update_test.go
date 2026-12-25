@@ -39,14 +39,37 @@ func newService(t *testing.T, rt config.Runtime, body string, code int) (*Servic
 		_, _ = w.Write([]byte(body))
 	}))
 	t.Cleanup(srv.Close)
-	return &Service{Settings: settings.New(d), Runtime: rt, API: srv.URL}, &calls
+	// These tests begin on the stable channel, as someone who chose it would.
+	s := &Service{Settings: settings.New(d), Runtime: rt, API: srv.URL}
+	if err := s.SaveConfig(context.Background(), Config{Channel: Stable}); err != nil {
+		t.Fatal(err)
+	}
+	return s, &calls
+}
+
+// With every release still marked a pre-release, an install where nobody has
+// chosen a channel must be told about them.
+func TestBetaUntilSomeoneChooses(t *testing.T) {
+	ctx := context.Background()
+	s, _ := newService(t, config.Runtime{Version: "0.1.2", OS: "linux", Arch: "amd64"}, `[{"tag_name":"v0.1.9","prerelease":true}]`, 200)
+	// A service on a database where nothing has been saved.
+	d, err := db.OpenMemory()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { d.Close() })
+	s = &Service{Settings: settings.New(d), Runtime: s.Runtime, API: s.API}
+	st, err := s.Check(ctx)
+	if err != nil || st.Channel != Beta || st.Latest == nil || st.Latest.Version != "0.1.9" || !st.Available {
+		t.Fatalf("nothing chosen: %+v %+v %v", st, st.Latest, err)
+	}
 }
 
 func TestChannels(t *testing.T) {
 	ctx := context.Background()
 	s, _ := newService(t, config.Runtime{Version: "0.1.2-leo2", OS: "darwin", Arch: "arm64"}, releases, 200)
 
-	// Stable is the default, and takes only releases not marked pre-release.
+	// Stable takes only releases not marked pre-release.
 	st, err := s.Check(ctx)
 	if err != nil || st.Channel != Stable || st.Latest == nil || st.Latest.Version != "0.1.3" || !st.Available || st.Latest.Beta {
 		t.Fatalf("stable: %+v %+v %v", st, st.Latest, err)

@@ -43,7 +43,7 @@ func TestUpdateRoutes(t *testing.T) {
 	// Reading the status never goes to GitHub.
 	var st status
 	e.do("GET", "/api/v1/updates", nil, nil).json(t, &st)
-	if asked != 0 || st.Channel != "stable" || st.CheckedAt != 0 || st.Latest != nil || st.Current == "" {
+	if asked != 0 || st.Channel != "beta" || st.CheckedAt != 0 || st.Latest != nil || st.Current == "" {
 		t.Fatalf("first read: %+v, GitHub asked %d times", st, asked)
 	}
 	if r := e.do("POST", "/api/v1/updates/check", nil, nil); r.code != 200 {
@@ -51,21 +51,22 @@ func TestUpdateRoutes(t *testing.T) {
 	} else {
 		r.json(t, &st)
 	}
-	if asked != 1 || st.Latest == nil || st.Latest.Version != "9.9.8" || st.Latest.Beta || !st.Available {
-		t.Fatalf("stable check: %+v %+v", st, st.Latest)
+	// Beta is the channel until someone chooses: it takes the pre-release.
+	if asked != 1 || st.Latest == nil || st.Latest.Version != "9.9.9" || !st.Latest.Beta || !st.Available {
+		t.Fatalf("first check: %+v %+v", st, st.Latest)
 	}
-	// Beta takes the pre-release, and looks again at once.
+	// Stable leaves pre-releases out, and looks again at once.
 	st = status{}
-	e.do("PUT", "/api/v1/updates", map[string]any{"channel": "beta"}, nil).json(t, &st)
-	if asked != 2 || st.Channel != "beta" || st.Latest == nil || st.Latest.Version != "9.9.9" || !st.Latest.Beta {
-		t.Fatalf("beta: %+v %+v", st, st.Latest)
+	e.do("PUT", "/api/v1/updates", map[string]any{"channel": "stable"}, nil).json(t, &st)
+	if asked != 2 || st.Channel != "stable" || st.Latest == nil || st.Latest.Version != "9.9.8" || st.Latest.Beta {
+		t.Fatalf("stable: %+v %+v", st, st.Latest)
 	}
 	if r := e.do("PUT", "/api/v1/updates", map[string]any{"channel": "nightly"}, nil); r.code != http.StatusBadRequest {
 		t.Errorf("an unknown channel: %d", r.code)
 	}
 	st = status{}
 	e.do("GET", "/api/v1/updates", nil, nil).json(t, &st)
-	if st.Channel != "beta" || st.Latest == nil || st.Latest.Version != "9.9.9" {
+	if st.Channel != "stable" || st.Latest == nil || st.Latest.Version != "9.9.8" {
 		t.Errorf("the channel did not stick: %+v", st)
 	}
 }

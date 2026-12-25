@@ -95,10 +95,13 @@ type Service struct {
 
 // Config returns the update settings.
 func (s *Service) Config(ctx context.Context) Config {
-	c := Config{Channel: Stable}
+	// Beta until someone chooses otherwise: while every release is marked a
+	// pre-release, the stable channel has nothing in it, and a new install
+	// would never hear of an update.
+	c := Config{Channel: Beta}
 	_, _ = s.Settings.Get(ctx, SettingsKey, &c)
-	if c.Channel != Beta {
-		c.Channel = Stable
+	if c.Channel != Stable {
+		c.Channel = Beta
 	}
 	return c
 }
