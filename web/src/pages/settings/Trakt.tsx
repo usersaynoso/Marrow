@@ -350,6 +350,8 @@ export function TraktSettings() {
   const qc = useQueryClient()
   const q = useQuery({ queryKey: ['settings', 'trakt'], queryFn: () => api.get<Config>('/settings/trakt') })
   const [v, setV] = useState<Config | null>(null)
+  // With an app built in, the form for another one stays out of the way.
+  const [own, setOwn] = useState(false)
   useEffect(() => {
     // Only to begin with, so that the switch does not undo what is being typed.
     if (q.data) setV((now) => now ?? q.data)
@@ -378,8 +380,22 @@ export function TraktSettings() {
           <div className="mt-4 flex items-center gap-2 text-sm">
             Built-in Trakt app {v.built_in ? <Badge tone="good">Yes</Badge> : <Badge>No</Badge>}
           </div>
+          {v.built_in && !q.data.client_id && (
+            <p className="mt-2 text-[13px] text-muted">
+              Trakt is ready to use, with nothing to set up here. People connect their own account under Settings, Account.
+              {!own && (
+                <>
+                  {' '}
+                  <button type="button" className="font-medium text-accent hover:underline" onClick={() => setOwn(true)}>
+                    Use your own Trakt app instead
+                  </button>
+                </>
+              )}
+            </p>
+          )}
         </Panel>
       </Section>
+      {(own || !v.built_in || !!q.data.client_id) && (
       <Section title="Your own Trakt app" description={v.built_in ? 'Optional. This build of Marrow has a Trakt app of its own, used when these are empty.' : undefined}>
         <Panel className="p-5">
           <form onSubmit={submit} className="flex flex-col gap-4">
@@ -415,6 +431,7 @@ export function TraktSettings() {
           </form>
         </Panel>
       </Section>
+      )}
       <p className="text-xs text-muted">Marrow uses Trakt but is not endorsed or certified by Trakt.</p>
     </div>
   )
