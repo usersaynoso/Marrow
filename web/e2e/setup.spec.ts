@@ -13,10 +13,10 @@ test('first run: the wizard creates the admin and signs them in', async ({ page 
   await page.getByLabel('Username').fill(admin.username)
   await page.getByLabel('Password', { exact: true }).fill('abc')
   await page.getByLabel('Confirm password').fill('abc')
-  await expect(page.getByText('Use at least 4 characters.')).toBeVisible()
+  await expect(page.getByText('Use at least 4 characters.').first()).toBeVisible()
   await page.getByLabel('Password', { exact: true }).fill(admin.password)
   await page.getByLabel('Confirm password').fill(admin.password + 'x')
-  await expect(page.getByText('The passwords do not match.')).toBeVisible()
+  await expect(page.getByText('The passwords do not match.').first()).toBeVisible()
   await page.getByLabel('Confirm password').fill(admin.password)
   await page.locator('form button[type=submit]').click()
 

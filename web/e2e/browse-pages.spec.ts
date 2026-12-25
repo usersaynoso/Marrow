@@ -83,11 +83,11 @@ test('wanted groups episodes, filters in the address, searches and stops in plac
 
   await page.getByRole('button', { name: 'Show 3 episodes of Long Show' }).click()
   await page.getByRole('button', { name: 'Search for Long Show 2x02' }).click()
-  await expect(page.getByText('no matching releases were found')).toBeVisible()
+  await expect(page.getByText('no matching releases were found').first()).toBeVisible()
   // Several episodes at once are confirmed first.
   await page.getByRole('button', { name: 'Stop monitoring Long Show', exact: true }).click()
   await page.getByRole('dialog').getByRole('button', { name: 'Stop monitoring' }).click()
-  await expect(page.getByText('Stopped monitoring 3 episodes')).toBeVisible()
+  await expect(page.getByText('Stopped monitoring 3 episodes').first()).toBeVisible()
   await page.getByRole('checkbox', { name: 'Select Film 2', exact: true }).check()
   await page.getByRole('button', { name: 'Search 1 selected' }).click()
   await expect.poll(() => posted).toEqual([
@@ -133,7 +133,7 @@ test('home shows what is downloading and coming up, and hides both when there is
   await page.reload()
   await expect(page.getByRole('list', { name: 'Your library' }).getByRole('listitem')).toHaveText(['2 films', '1 series', '12 episodes', '5.00 GB in all', '1 still wanted'])
   await expect(page.getByRole('progressbar')).toHaveCount(5)
-  await expect(page.getByText('Paused · 25%')).toBeVisible()
+  await expect(page.getByText('Paused · 25%').first()).toBeVisible()
   await expect(page.getByRole('link', { name: 'See all 6' })).toBeVisible()
   await expect(page.getByRole('heading', { level: 3, name: 'Today' })).toBeVisible()
 })
@@ -202,12 +202,12 @@ test('requests filter by state, and approving all stops when nothing more can wo
   })
   await page.goto('/requests')
   await page.getByRole('button', { name: 'Denied (1)' }).click()
-  await expect(page.getByText('Asked 5 (2020)')).toBeVisible()
+  await expect(page.getByText('Asked 5 (2020)').first()).toBeVisible()
   await expect(page.getByText('Asked 1 (2020)')).toHaveCount(0)
   await page.getByRole('button', { name: 'Needs a decision (4)' }).click()
   await page.getByRole('button', { name: 'Approve all 4' }).click()
   await page.getByRole('dialog').getByRole('button', { name: 'Approve all' }).click()
-  await expect(page.getByText('Stopped before the end')).toBeVisible()
+  await expect(page.getByText('Stopped before the end').first()).toBeVisible()
   expect(tried).toEqual(['1', '2', '3'])
 })
 

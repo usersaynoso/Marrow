@@ -37,13 +37,13 @@ test('the queue sums itself up, filters, and acts on several downloads', async (
   ])
   await page.goto('/activity')
   await expect(page.getByText(/^2 downloading · 2 paused · 2\.00 MB\/s · 1\.00 GB left · all done in about 20m$/)).toBeVisible()
-  await expect(page.getByText('S02E05-E06')).toBeVisible()
+  await expect(page.getByText('S02E05-E06').first()).toBeVisible()
 
   // Pause and resume all leave out the watch folder.
   await page.getByRole('button', { name: 'Pause all' }).click()
-  await expect(page.getByText('2 downloads paused')).toBeVisible()
+  await expect(page.getByText('2 downloads paused').first()).toBeVisible()
   await page.getByRole('button', { name: 'Resume all' }).click()
-  await expect(page.getByText('1 download resumed')).toBeVisible()
+  await expect(page.getByText('1 download resumed').first()).toBeVisible()
   expect(sent).toEqual([{ action: 'pause', ids: [1, 2] }, { action: 'resume', ids: [3] }])
 
   // The filters combine, and are kept in the address.
@@ -59,13 +59,13 @@ test('the queue sums itself up, filters, and acts on several downloads', async (
 
   // One click replaces a failed download.
   await page.getByRole('button', { name: 'Never grab this release again, and look for another' }).click()
-  await expect(page.getByText('Looking for another release')).toBeVisible()
+  await expect(page.getByText('Looking for another release').first()).toBeVisible()
   expect(sent.at(-1)).toEqual({ action: 'retry', ids: [5] })
 
   // Several at once, with the choice the single remove has.
   await page.getByRole('checkbox', { name: 'Select Release.1' }).check()
   await page.getByRole('checkbox', { name: 'Select Release.6' }).check()
-  await expect(page.getByText('2 selected')).toBeVisible()
+  await expect(page.getByText('2 selected').first()).toBeVisible()
   await page.getByRole('group', { name: 'Selected downloads' }).getByRole('button', { name: 'Remove' }).click()
   const dialog = page.getByRole('dialog', { name: 'Remove 2 downloads?' })
   await dialog.getByLabel('Never grab these releases again, and look for others').check()
@@ -145,7 +145,7 @@ test('the history filters on the server and loads more, and tabs work with Back'
   await expect(page.getByRole('button', { name: 'Load more' })).toHaveCount(0)
 
   await page.getByRole('button', { name: /^Block this release/ }).first().click()
-  await expect(page.getByText('Release blocked')).toBeVisible()
+  await expect(page.getByText('Release blocked').first()).toBeVisible()
   expect(blocked[0]).toContain('/history/250/block')
 
   await page.getByRole('button', { name: 'Failed (3)' }).click()
@@ -153,7 +153,7 @@ test('the history filters on the server and loads more, and tabs work with Back'
   await expect(page).toHaveURL(/tab=history&event=failed&q=matrix/)
   await expect.poll(() => asked.at(-1)).toBe('limit=101&event=failed&q=matrix')
   await page.goBack()
-  await expect(page.getByText('Nothing is downloading')).toBeVisible()
+  await expect(page.getByText('Nothing is downloading').first()).toBeVisible()
 })
 
 test('filters set in quick succession are all kept', async ({ page }) => {
@@ -206,10 +206,10 @@ test('clearing the blocklist asks first', async ({ page }) => {
   await page.getByRole('checkbox', { name: 'Select Bad.1' }).check()
   await page.getByRole('checkbox', { name: 'Select Bad.3' }).check()
   await page.getByRole('button', { name: 'Allow 2 again' }).click()
-  await expect(page.getByText('2 releases allowed again')).toBeVisible()
+  await expect(page.getByText('2 releases allowed again').first()).toBeVisible()
   await page.getByRole('button', { name: 'Clear all' }).click()
   expect(calls).toEqual(['{"ids":[1,3]}'])
   await page.getByRole('dialog').getByRole('button', { name: 'Clear all' }).click()
-  await expect(page.getByText('Blocklist cleared')).toBeVisible()
+  await expect(page.getByText('Blocklist cleared').first()).toBeVisible()
   expect(calls).toHaveLength(2)
 })

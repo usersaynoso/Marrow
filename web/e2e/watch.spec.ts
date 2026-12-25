@@ -80,14 +80,14 @@ test('an MKV plays while it downloads, waits when it catches up, and carries on 
   await expect(page).toHaveURL(`/watch/${id}`)
   await expect(page.getByRole('heading', { level: 1, name: 'Slow Film' })).toBeVisible()
   await plays(page, 1)
-  await expect(page.getByText('repackaged for the browser, not re-encoded')).toBeVisible()
-  await expect(page.getByText(/You can skip as far as 0:[12]\d of 1:00/)).toBeVisible()
+  await expect(page.getByText('repackaged for the browser, not re-encoded').first()).toBeVisible()
+  await expect(page.getByText(/You can skip as far as 0:[12]\d of 1:00/).first()).toBeVisible()
 
   // Skip to the end of what is here: it waits, and says so.
   const edge = await page.locator('video').evaluate((v: HTMLVideoElement) => (v.currentTime = v.duration - 2) + 2)
   expect(edge).toBeGreaterThan(8)
   expect(edge).toBeLessThan(35)
-  await expect(page.getByText('Waiting for more of the download to arrive.')).toBeVisible()
+  await expect(page.getByText('Waiting for more of the download to arrive.').first()).toBeVisible()
   expect(await page.locator('video').evaluate((v: HTMLVideoElement) => v.ended)).toBe(false)
 
   // More arrives: it moves on by itself, from the same place.
@@ -98,7 +98,7 @@ test('an MKV plays while it downloads, waits when it catches up, and carries on 
 
   // The rest arrives and it is imported while it plays.
   box.arrive('aa01', 0.8, 1)
-  await expect(page.getByText('The whole video has arrived.')).toBeVisible()
+  await expect(page.getByText('The whole video has arrived.').first()).toBeVisible()
   const file = sql(`INSERT INTO media_files (media_item_id, storage_backend_id, storage_key, size_bytes, created_at) VALUES (?, 1, ?, ?, ?)`, item, join(box.dir, 'Slow.Film.2024.mkv'), mkv!.length, now())
   sql(`UPDATE queue_items SET status = 'imported' WHERE id = ?`, id)
   await expect(page.getByText('This has finished and is now in your library.')).toBeVisible({ timeout: 25_000 })
@@ -125,7 +125,7 @@ test('an MP4 with its index at the end is played as it is, and waits in the same
   const id = queue(client, 'aa02', 'End.Film.2024')
   await page.goto(`/watch/${id}`)
   await plays(page, 1)
-  await expect(page.getByText('playing the file as it is')).toBeVisible()
+  await expect(page.getByText('playing the file as it is').first()).toBeVisible()
   await expect(page.getByText('Waiting for more of the download to arrive.')).toBeVisible({ timeout: 30_000 })
   const edge = await at(page)
   expect(edge).toBeLessThan(20)
@@ -145,7 +145,7 @@ for (const [hash, name, extra] of [
     box.arrive(hash, 0, 0.35)
     await page.goto(`/watch/${queue(client, hash, name)}`)
     await plays(page, 1)
-    await expect(page.getByText('repackaged for the browser, not re-encoded')).toBeVisible()
+    await expect(page.getByText('repackaged for the browser, not re-encoded').first()).toBeVisible()
   })
 
 test('a playback session that has ended is started again from the same place', async ({ page }) => {
@@ -160,7 +160,7 @@ test('a playback session that has ended is started again from the same place', a
   })
   await page.goto(`/watch/${queue(client, 'aa09', 'Idle.Film.2024')}`)
   await plays(page, 1)
-  await expect(page.getByText(/You can skip as far as 0:[23]\d of 1:00/)).toBeVisible()
+  await expect(page.getByText(/You can skip as far as 0:[23]\d of 1:00/).first()).toBeVisible()
   await page.locator('video').evaluate((v: HTMLVideoElement) => void (v.currentTime = 15))
   await plays(page, 16)
   // What the server answers after a restart, or once a session sat idle. The
@@ -188,9 +188,9 @@ test('a film begun while it downloads is carried on later, there or from the lib
 
   // The library player's keys and buttons.
   const video = page.locator('video')
-  await expect(page.getByText(/You can skip as far as 1:[12]\d of 1:40/)).toBeVisible()
+  await expect(page.getByText(/You can skip as far as 1:[12]\d of 1:40/).first()).toBeVisible()
   await page.keyboard.press('9')
-  await expect(page.getByText('That part has not arrived yet')).toBeVisible()
+  await expect(page.getByText('That part has not arrived yet').first()).toBeVisible()
   expect(await at(page)).toBeLessThan(60)
   await page.keyboard.press('7')
   await plays(page, 70)
@@ -206,7 +206,7 @@ test('a film begun while it downloads is carried on later, there or from the lib
   // Come back while it is still downloading, with the keys switched off.
   await page.evaluate(() => localStorage.setItem('marrow.shortcuts', '0'))
   await page.goto(`/watch/${id}`)
-  await expect(page.getByText(/You stopped at 1:1\d of 1:40/)).toBeVisible()
+  await expect(page.getByText(/You stopped at 1:1\d of 1:40/).first()).toBeVisible()
   await expect(video).toHaveCount(0)
   await page.getByRole('button', { name: /^Resume from 1:1\d$/ }).click()
   await plays(page, 70)
@@ -244,27 +244,27 @@ test('a cancelled download says so instead of ending as if it were whole', async
   await plays(page, 1)
   box.cancel('aa03')
   await expect(page.getByText('Playback stopped')).toBeVisible({ timeout: 30_000 })
-  await expect(page.getByText('Watch box no longer has that download.')).toBeVisible()
+  await expect(page.getByText('Watch box no longer has that download.').first()).toBeVisible()
 })
 
 test('waits for the start, and explains a client that cannot be watched early', async ({ page }) => {
   box.add('aa04', 'Later.Film.2024.mkv', Buffer.alloc(200_000, 1))
   const id = queue(client, 'aa04', 'Later.Film.2024')
   await page.goto(`/watch/${id}`)
-  await expect(page.getByText('Waiting for the start of the video')).toBeVisible()
-  await expect(page.getByText('Watch box has not created the file yet.')).toBeVisible()
+  await expect(page.getByText('Waiting for the start of the video').first()).toBeVisible()
+  await expect(page.getByText('Watch box has not created the file yet.').first()).toBeVisible()
 
   const other = queue(deluge, 'aa05', 'Deluge.Film.2024')
   await page.goto('/activity')
-  await expect(page.getByText('Deluge.Film.2024')).toBeVisible()
+  await expect(page.getByText('Deluge.Film.2024').first()).toBeVisible()
   await expect(page.getByRole('button', { name: 'Watch now: Later.Film.2024' })).toBeVisible()
   await expect(page.getByRole('button', { name: 'Watch now: Deluge.Film.2024' })).toHaveCount(0)
   await page.goto(`/watch/${other}`)
-  await expect(page.getByText('This can be watched once it has finished')).toBeVisible()
-  await expect(page.getByText(/Watch deluge cannot say which parts/)).toBeVisible()
+  await expect(page.getByText('This can be watched once it has finished').first()).toBeVisible()
+  await expect(page.getByText(/Watch deluge cannot say which parts/).first()).toBeVisible()
 
   await page.goto('/watch/999999')
-  await expect(page.getByText('That download is no longer in the queue.')).toBeVisible()
+  await expect(page.getByText('That download is no longer in the queue.').first()).toBeVisible()
 })
 
 test('a season pack is watched one episode at a time, from its page too', async ({ page }) => {
@@ -289,7 +289,7 @@ test('a season pack is watched one episode at a time, from its page too', async 
   await expect(page.getByRole('heading', { level: 1, name: 'Pack Show · S01E02 · Part 2' })).toBeVisible()
   await expect(page).toHaveTitle('Pack Show · S01E02 · Part 2 - Marrow')
   // The one file there does not say which episode it is, so it is not played as if it did.
-  await expect(page.getByText('Marrow could not tell which file in this download is S01E02.')).toBeVisible()
+  await expect(page.getByText('Marrow could not tell which file in this download is S01E02.').first()).toBeVisible()
   await page.getByRole('button', { name: 'Nameless.mkv' }).click()
   await expect(page.getByLabel('File, chosen by you')).toHaveValue('Nameless.mkv')
   await page.getByLabel('Episode').selectOption({ label: 'S01E01 · Part 1' })

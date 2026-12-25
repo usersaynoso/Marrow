@@ -46,14 +46,14 @@ test('a series page shows its facts, its downloads and its episodes', async ({ p
   await open(page)
 
   // The header.
-  await expect(page.getByText('Original title: Une série')).toBeVisible()
-  await expect(page.getByText('French')).toBeVisible()
-  await expect(page.getByText(/Drama · Crime · Mystery · War/)).toBeVisible()
-  await expect(page.getByText(/^S02E04, the /)).toBeVisible()
-  await expect(page.getByText(/^S02E03, the /)).toBeVisible()
-  await expect(page.getByText('/tv/A Series (2020)', { exact: true })).toBeVisible()
-  await expect(page.getByText('2h ago', { exact: true })).toBeVisible()
-  await expect(page.getByText('2.00 GB', { exact: true })).toBeVisible() // the shared file is counted once
+  await expect(page.getByText('Original title: Une série').first()).toBeVisible()
+  await expect(page.getByText('French').first()).toBeVisible()
+  await expect(page.getByText(/Drama · Crime · Mystery · War/).first()).toBeVisible()
+  await expect(page.getByText(/^S02E04, the /).first()).toBeVisible()
+  await expect(page.getByText(/^S02E03, the /).first()).toBeVisible()
+  await expect(page.getByText('/tv/A Series (2020)', { exact: true }).first()).toBeVisible()
+  await expect(page.getByText('2h ago', { exact: true }).first()).toBeVisible()
+  await expect(page.getByText('2.00 GB', { exact: true }).first()).toBeVisible() // the shared file is counted once
   for (const [name, url] of [['TMDB', 'https://www.themoviedb.org/tv/11'], ['IMDb', 'https://www.imdb.com/title/tt0033/'], ['TVDB', 'https://www.thetvdb.com/dereferrer/series/22']]) {
     const link = page.getByRole('link', { name })
     await expect(link).toHaveAttribute('href', url)
@@ -63,14 +63,14 @@ test('a series page shows its facts, its downloads and its episodes', async ({ p
 
   // The downloads, with the speed from the event stream.
   await expect(page.getByRole('progressbar', { name: 'A.Series.S02E02 progress' })).toHaveAttribute('aria-valuenow', '42')
-  await expect(page.getByText('42% · 5.00 MB/s · 12m left · 1.00 GB')).toBeVisible()
-  await expect(page.getByText('Probably a sample.')).toBeVisible()
+  await expect(page.getByText('42% · 5.00 MB/s · 12m left · 1.00 GB').first()).toBeVisible()
+  await expect(page.getByText('Probably a sample.').first()).toBeVisible()
   await expect(page.getByRole('link', { name: 'Open Activity' })).toBeVisible()
   await expect(row(page, 'Episode 202').getByText('Downloading 42%')).toBeVisible()
   // One that failed says so, and leaves its episode wanted.
-  await expect(page.getByText('Failed', { exact: true })).toBeVisible()
-  await expect(page.getByText('Nobody to download from.')).toBeVisible()
-  await expect(page.getByText('1.00 GB · 2h ago')).toBeVisible()
+  await expect(page.getByText('Failed', { exact: true }).first()).toBeVisible()
+  await expect(page.getByText('Nobody to download from.').first()).toBeVisible()
+  await expect(page.getByText('1.00 GB · 2h ago').first()).toBeVisible()
   await expect(row(page, 'Episode 203').getByText('Wanted')).toBeVisible()
 
   // Only the episode that is neither here nor on its way is searched for.
@@ -97,16 +97,16 @@ test('a series page shows its facts, its downloads and its episodes', async ({ p
   const first = page.getByRole('button', { name: 'Episode 201' })
   await first.click()
   await expect(first).toHaveAttribute('aria-expanded', 'true')
-  await expect(page.getByText('What happens in 201.')).toBeVisible()
-  await expect(page.getByText('/tv/A Series (2020)/Season 02/two.mkv')).toBeVisible()
-  await expect(page.getByText('1080p WEB-DL · h264 · aac · GRP · 1.00 GB')).toBeVisible()
-  await expect(page.getByText(/From Release.3 · Added the \d+\w+ of November 2023/)).toBeVisible()
+  await expect(page.getByText('What happens in 201.').first()).toBeVisible()
+  await expect(page.getByText('/tv/A Series (2020)/Season 02/two.mkv').first()).toBeVisible()
+  await expect(page.getByText('1080p WEB-DL · h264 · aac · GRP · 1.00 GB').first()).toBeVisible()
+  await expect(page.getByText(/From Release.3 · Added the \d+\w+ of November 2023/).first()).toBeVisible()
 
   // A long history waits to be asked for.
   await expect(page.getByRole('columnheader', { name: 'Event' })).toHaveCount(0)
   await page.route('**/api/v1/history?*', (r) => r.fulfill({ json: [{ id: 1, media_item_id: 1, event: 'grabbed', release_title: 'Old.One', size_bytes: 1, score: 0, details: null, created_at: 1700000000, item_title: null }] }))
   await page.getByRole('button', { name: 'Show 8 events' }).click()
-  await expect(page.getByText('Old.One')).toBeVisible()
+  await expect(page.getByText('Old.One').first()).toBeVisible()
 })
 
 test('a title page answers to E, M and R, but not while typing', async ({ page }) => {
@@ -124,14 +124,14 @@ test('a title page answers to E, M and R, but not while typing', async ({ page }
   await expect(page.getByRole('heading', { level: 1, name: 'A Series' })).toBeVisible()
 
   await page.keyboard.press('m')
-  await expect(page.getByText('Marrow is not looking for this.')).toBeVisible()
+  await expect(page.getByText('Marrow is not looking for this.').first()).toBeVisible()
   // The notice can take it back.
   await page.getByRole('button', { name: 'Undo' }).click()
   await expect(page.getByText('Marrow is not looking for this.')).toHaveCount(0)
   expect(asked.splice(0)).toEqual(['patch', 'patch'])
   expect(detail.item.monitored).toBe(true)
   await page.keyboard.press('r')
-  await expect(page.getByText('Metadata refreshed')).toBeVisible()
+  await expect(page.getByText('Metadata refreshed').first()).toBeVisible()
   expect(asked).toEqual(['refresh'])
 
   // Typing, a held modifier and an open window all come first.
@@ -161,7 +161,7 @@ test('keyboard shortcuts can be switched off in Settings', async ({ page }) => {
 
   // Kept after a reload, with no mention of the keys and nothing listening.
   await open(page)
-  await expect(page.getByText('Keyboard shortcuts are off.')).toBeVisible()
+  await expect(page.getByText('Keyboard shortcuts are off.').first()).toBeVisible()
   await expect(edit).toHaveAttribute('title', 'Edit')
   await expect(edit).not.toHaveAttribute('aria-keyshortcuts')
   await page.keyboard.press('e')

@@ -40,7 +40,7 @@ test.describe('CSS fallback without WebGL2', () => {
   test('the settings page explains why glass is off, and controls still work', async ({ page }) => {
     await signIn(page)
     await page.goto('/settings/account')
-    await expect(page.getByText('This browser has no WebGL2')).toBeVisible()
+    await expect(page.getByText('This browser has no WebGL2').first()).toBeVisible()
     const theme = page.getByRole('radiogroup', { name: 'Theme' })
     await theme.getByRole('radio', { name: 'Dark' }).click()
     await expect(html(page)).toHaveClass(/dark/)

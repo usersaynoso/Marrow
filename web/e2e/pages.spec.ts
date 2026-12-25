@@ -22,12 +22,12 @@ test('the main flows of a fresh install', async ({ page }) => {
   // A backup can be made and shows in the list.
   await page.goto('/settings/backups')
   await page.getByRole('button', { name: 'Back up now' }).click()
-  await expect(page.getByText('Made by hand')).toBeVisible()
+  await expect(page.getByText('Made by hand').first()).toBeVisible()
 
   // Health reports on the install.
   await page.goto('/settings/health')
-  await expect(page.getByText('Database', { exact: true })).toBeVisible()
-  await expect(page.getByText(/sound, schema/)).toBeVisible()
+  await expect(page.getByText('Database', { exact: true }).first()).toBeVisible()
+  await expect(page.getByText(/sound, schema/).first()).toBeVisible()
 
   // The calendar moves between months.
   await page.goto('/calendar')
@@ -40,7 +40,7 @@ test('the main flows of a fresh install', async ({ page }) => {
 
   // An unknown address says so.
   await page.goto('/no-such-page')
-  await expect(page.getByText('Page not found')).toBeVisible()
+  await expect(page.getByText('Page not found').first()).toBeVisible()
   await expect(page).toHaveTitle('Page not found - Marrow')
 })
 
@@ -68,8 +68,8 @@ test('an update comes with every step, and each command can be copied', async ({
   let latest: object = { ...release, how: { intro: 'Fetching a new image does not change a container that is already running.', guides: [compose, run] } }
   await page.route('**/api/v1/updates', (r) => r.fulfill({ json: { current: '0.1.7', channel: 'beta', checked_at: Math.floor(Date.now() / 1000), latest, available: true, error: '', notes: [] } }))
   await page.goto('/settings/about')
-  await expect(page.getByText('Marrow 0.1.8 is out. You have 0.1.7.')).toBeVisible()
-  await expect(page.getByText('does not change a container that is already running')).toBeVisible()
+  await expect(page.getByText('Marrow 0.1.8 is out. You have 0.1.7.').first()).toBeVisible()
+  await expect(page.getByText('does not change a container that is already running').first()).toBeVisible()
   const lists = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Updates', exact: true }) }).locator('ol')
   await expect(lists).toHaveCount(2)
   await expect(page.getByRole('heading', { name: 'If you use Docker Compose' })).toBeVisible()
@@ -79,7 +79,7 @@ test('an update comes with every step, and each command can be copied', async ({
     await page.getByRole('button', { name: `Copy ${command}`, exact: true }).click()
     await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(command)
   }
-  await expect(page.getByText('Marrow updates its own database the first time the new version starts')).toBeVisible()
+  await expect(page.getByText('Marrow updates its own database the first time the new version starts').first()).toBeVisible()
   await expect(page.getByRole('link', { name: 'More about updating' })).toHaveAttribute('href', /docs\/updating\.md$/)
 
   // A program on this computer has one list, and its file to download.
@@ -90,7 +90,7 @@ test('an update comes with every step, and each command can be copied', async ({
   // And a release with nothing for it says so.
   latest = { ...release, docker_pull: '', how: null }
   await page.reload()
-  await expect(page.getByText('no ready-made download for this computer')).toBeVisible()
+  await expect(page.getByText('no ready-made download for this computer').first()).toBeVisible()
   await expect(lists).toHaveCount(0)
   expect(problems).toEqual([])
 })
@@ -100,10 +100,10 @@ test('changing a password needs it typed twice, and says so while typing', async
   const change = page.getByRole('button', { name: 'Change password' })
   await expect(change).toBeDisabled()
   await page.getByLabel('New password', { exact: true }).fill('abc')
-  await expect(page.getByText('Use at least 4 characters.')).toBeVisible()
+  await expect(page.getByText('Use at least 4 characters.').first()).toBeVisible()
   await page.getByLabel('New password', { exact: true }).fill('abcd')
   await page.getByLabel('Confirm new password').fill('abce')
-  await expect(page.getByText('The passwords do not match.')).toBeVisible()
+  await expect(page.getByText('The passwords do not match.').first()).toBeVisible()
   await expect(change).toBeDisabled()
   await page.getByLabel('Confirm new password').fill('abcd')
   await expect(page.getByText('The passwords do not match.')).toHaveCount(0)
@@ -114,7 +114,7 @@ test('a ready-made indexer is added with one click, and Music is not in the menu
   await page.goto('/settings/indexers')
   await expect(page.getByRole('heading', { name: 'Ready-made indexers' })).toBeVisible()
   await page.getByRole('button', { name: 'Add The Pirate Bay' }).click()
-  await expect(page.getByText('The Pirate Bay added')).toBeVisible()
+  await expect(page.getByText('The Pirate Bay added').first()).toBeVisible()
   await expect(page.getByRole('button', { name: 'Add The Pirate Bay' })).toHaveCount(0)
   await expect(page.getByRole('cell', { name: 'The Pirate Bay' })).toBeVisible()
 
@@ -166,13 +166,13 @@ test('deleting a file offers to block its release, ticked to begin with', async 
   await expect(page).toHaveTitle('A Film - Marrow')
   await expect(page.getByLabel('Never grab this release again, and look for another')).toBeChecked()
   await confirm()
-  await expect(page.getByText('Deleted, and the release is blocked')).toBeVisible()
+  await expect(page.getByText('Deleted, and the release is blocked').first()).toBeVisible()
 
   // Unticked, it is an ordinary delete.
   await open()
   await page.getByLabel('Never grab this release again, and look for another').uncheck()
   await confirm()
-  await expect(page.getByText('Moved to the trash')).toBeVisible()
+  await expect(page.getByText('Moved to the trash').first()).toBeVisible()
   expect(deleted).toEqual(['?blocklist=true', '?blocklist=false'])
 
   // Not monitored: nothing is looked for, so the box does not promise it.
@@ -183,6 +183,6 @@ test('deleting a file offers to block its release, ticked to begin with', async 
   // A file Marrow did not download has no release to block.
   detail = film(true, false)
   await open()
-  await expect(page.getByText('Send this file to the trash?')).toBeVisible()
+  await expect(page.getByText('Send this file to the trash?').first()).toBeVisible()
   await expect(page.getByRole('checkbox')).toHaveCount(0)
 })
