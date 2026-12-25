@@ -19,6 +19,20 @@ const queryClient = new QueryClient({
   },
 })
 
+// A page left open while Marrow was updated asks for parts of the old version,
+// which are gone. Loading it afresh gets the new one. Once a minute at most, so
+// that a part which is really missing cannot reload the page for ever.
+window.addEventListener('vite:preloadError', (e) => {
+  try {
+    if (Date.now() - Number(sessionStorage.getItem('marrow.reloaded') ?? 0) < 60_000) return
+    sessionStorage.setItem('marrow.reloaded', String(Date.now()))
+  } catch {
+    return // Storage is unavailable, so there would be no telling the second time from the first.
+  }
+  e.preventDefault()
+  location.reload()
+})
+
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <QueryClientProvider client={queryClient}>

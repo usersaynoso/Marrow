@@ -28,7 +28,8 @@ const usage = `Usage: marrowctl <command> [options]
         --disable-sso also turns off OIDC and reverse-proxy header sign-in.
   backup create            Write a backup archive now.
   backup list              List known backups.
-  backup restore FILE      Restore an archive (stop the server first).
+  backup restore FILE      Restore a backup (stop the server first). FILE is a
+                           path, or the name of one in the backups folder.
   doctor                   Run the diagnostic checks and print the results.
   tunnel check             Check the cloudflared binary and tunnel settings.
   version                  Print the version.

@@ -222,6 +222,7 @@ The [wiki](https://github.com/usersaynoso/Marrow/wiki) is the full guide, from i
 - [Security](docs/security.md): how sign-in, secrets, remote access and outbound requests are handled.
 - [Moving from Radarr and Sonarr](docs/migrating.md): importers, folder scans and the compatibility addresses.
 - [Trakt](docs/trakt.md): keeping what you have watched in step.
+- [Updating](docs/updating.md): what happens, and how to go back to an older version.
 - [Backups and restoring](docs/backups.md).
 - [Known limits](docs/limits.md): what this version does not do.
 - [Development](docs/development.md): building, testing and the eight CI gates.

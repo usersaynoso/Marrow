@@ -15,7 +15,7 @@ Connections to Trakt are in a backup like any other secret. A connection renews 
 
 - On a schedule: every 24 hours by default, keeping the newest seven. Both are set under Settings, Backups.
 - By hand: **Back up now** on the same page, or `marrowctl backup create`.
-- Before an upgrade changes the database layout, automatically.
+- Before an update changes the database, automatically. The newest three of these are kept.
 
 Backups you make by hand are never deleted for you. Backups live in the `backups` folder inside the data folder and can be downloaded from the settings page. Copy them somewhere else: a backup on the same disk as the database does not survive that disk failing.
 
@@ -32,6 +32,8 @@ Restoring replaces the whole database, so it is done from the command line with 
 marrowctl backup restore /path/to/marrow-backup.zip
 ```
 
+A name on its own, as Settings, Backups shows it, means a file in the backups folder.
+
 3. Start Marrow.
 
 What the command does:
@@ -42,7 +44,7 @@ What the command does:
 - It keeps the database it replaced beside the new one, and says where, in case you want it back.
 - It puts the encryption key back if the archive has one, and tells you if the archive has none and one is needed.
 
-The `.db` snapshots taken before upgrades can be restored the same way.
+The `.db` copies taken before updates are restored the same way. [Updating](updating.md#going-back-to-an-older-version) explains going back to an older version, with the command for each system.
 
 In a container:
 

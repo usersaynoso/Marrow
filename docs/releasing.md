@@ -67,8 +67,20 @@ The ID is kept out of the workflow logs: GitHub masks it, make and the Mac scrip
 ## Steps
 
 1. Make sure `main` is green in CI.
-2. Write the release notes: what changed, for someone who runs Marrow at home. Plain British English.
-3. Commit, tag and push. The version file is `web/package.json`; the next patch number is worked out from it and the newest tag.
+2. Record the database layout, and commit what it writes:
+
+   ```bash
+   internal/db/release-schema.sh v0.1.1
+   ```
+
+   It adds any new migrations to `internal/db/migrations.lock`, which can never be changed after that, and keeps this release's layout so that updating from it is always tested. Then the update tests must pass:
+
+   ```bash
+   go test ./internal/db ./internal/app ./internal/api
+   ```
+
+3. Write the release notes: what changed, for someone who runs Marrow at home. Plain British English. Never tell people to do anything to the database or to make a backup first: Marrow does both itself ([Updating](updating.md)).
+4. Commit, tag and push. The version file is `web/package.json`; the next patch number is worked out from it and the newest tag.
 
    With the commit-and-push skill, that is the usual run plus `--manifest web/package.json`. It bumps the version, tags `v0.1.x`, pushes and creates the pre-release with your notes.
 
@@ -82,8 +94,8 @@ The ID is kept out of the workflow logs: GitHub masks it, make and the Mac scrip
    git push origin main v0.1.1
    ```
 
-4. Wait for the Release workflow (about 15 minutes).
-5. Check the result, every time:
+5. Wait for the Release workflow (about 15 minutes).
+6. Check the result, every time:
 
    ```bash
    gh release view v0.1.1 --repo usersaynoso/Marrow --json isPrerelease,assets --jq '{pre: .isPrerelease, files: (.assets | length)}'

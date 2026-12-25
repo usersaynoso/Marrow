@@ -7,9 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
-	"path/filepath"
 	"sync"
-	"time"
 
 	"github.com/usersaynoso/marrow/internal/auth"
 	"github.com/usersaynoso/marrow/internal/config"
@@ -40,8 +38,8 @@ type App struct {
 	lastHealth *doctor.Report
 }
 
-// New opens the database, applies migrations (snapshotting first when an
-// existing schema is being upgraded) and builds the core services.
+// New opens the database, brings it up to date (see openDatabase) and builds
+// the core services.
 func New(cfg config.Config) (*App, error) {
 	if err := os.MkdirAll(cfg.DataDir, 0o750); err != nil {
 		return nil, fmt.Errorf("data directory: %w", err)
@@ -50,36 +48,19 @@ func New(cfg config.Config) (*App, error) {
 	log := logx.New(os.Stderr, cfg.LogLevel, hub)
 	slog.SetDefault(log)
 
+	ctx := context.Background()
+	if err := checkNotNewer(ctx, cfg); err != nil {
+		log.Error(err.Error())
+		return nil, err
+	}
 	box, err := secrets.New(secrets.Options{Key: cfg.MasterKey, KeyFile: cfg.MasterKeyFile, UseKeyring: cfg.UseKeyring, DataDir: cfg.DataDir})
 	if err != nil {
 		return nil, fmt.Errorf("master key: %w", err)
 	}
-	d, err := db.Open(cfg.DBPath)
+	d, err := openDatabase(ctx, cfg, log)
 	if err != nil {
-		return nil, fmt.Errorf("open database: %w", err)
-	}
-	ctx := context.Background()
-	var snapshot string
-	var fromVersion int
-	applied, err := d.Migrate(ctx, func(from, to int) error {
-		fromVersion = from
-		snapshot = filepath.Join(cfg.DataDir, "backups", fmt.Sprintf("pre-migration-v%d-%s.db", from, time.Now().UTC().Format("20060102-150405")))
-		log.Info("taking pre-migration snapshot", "from", from, "to", to, "path", snapshot)
-		return d.SnapshotTo(ctx, snapshot)
-	})
-	if err != nil {
-		d.Close()
-		return nil, fmt.Errorf("migrate: %w", err)
-	}
-	if snapshot != "" {
-		var size int64
-		if fi, err := os.Stat(snapshot); err == nil {
-			size = fi.Size()
-		}
-		_, _ = d.ExecContext(ctx, `INSERT INTO backups (path, kind, size_bytes, schema_version, created_at) VALUES (?, 'pre-migration', ?, ?, ?)`, snapshot, size, fromVersion, db.Now())
-	}
-	if applied > 0 {
-		log.Info("database migrated", "applied", applied)
+		log.Error(err.Error())
+		return nil, err
 	}
 	st := settings.New(d)
 	a := &App{
@@ -89,6 +70,12 @@ func New(cfg config.Config) (*App, error) {
 	if err := a.build(ctx); err != nil {
 		d.Close()
 		return nil, err
+	}
+	a.Backups.TidySnapshots(ctx)
+	if st.String(ctx, db.LastVersionKey, "") != config.Version {
+		if err := st.Set(ctx, db.LastVersionKey, config.Version); err != nil {
+			log.Warn("version not recorded", "err", err)
+		}
 	}
 	return a, nil
 }

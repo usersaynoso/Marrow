@@ -238,3 +238,40 @@ func TestScheduleAndRetention(t *testing.T) {
 		t.Error("a backup was made while backups are off")
 	}
 }
+
+// After a crash the newest changes are still in the write-ahead log. Restoring
+// over that database must keep them with the copy it moves aside.
+func TestRestoreKeepsTheLogOfTheOldDatabase(t *testing.T) {
+	s, dir := newService(t)
+	ctx := context.Background()
+	snap := filepath.Join(dir, "snap.db")
+	if err := s.DB.SnapshotTo(ctx, snap); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Settings.Set(ctx, "marker", "newest"); err != nil {
+		t.Fatal(err)
+	}
+	// The files as a crash leaves them: copied while the database is open.
+	crashed := t.TempDir()
+	live := filepath.Join(crashed, "marrow.db")
+	for _, ext := range []string{"", "-wal"} {
+		if err := copyFile(filepath.Join(dir, "marrow.db"+ext), live+ext); err != nil {
+			t.Fatal(err)
+		}
+	}
+	res, err := Restore(ctx, snap, live, crashed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(live + "-wal"); err == nil {
+		t.Error("the old log is beside the restored database")
+	}
+	old, err := db.Open(res.PreviousDB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer old.Close()
+	if v := settings.New(old).String(ctx, "marker", ""); v != "newest" {
+		t.Errorf("the database moved aside lost its newest change: %q", v)
+	}
+}

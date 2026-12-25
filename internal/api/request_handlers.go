@@ -221,9 +221,7 @@ func (s *Server) portalRoutes() {
 	const portalKey = "portal"
 	s.handle("GET /api/v1/portal/settings", auth.RoleViewer, func(w http.ResponseWriter, r *http.Request) error {
 		var c portalConfig
-		if _, err := s.Settings.Get(r.Context(), portalKey, &c); err != nil {
-			return err
-		}
+		_, _ = s.Settings.Get(r.Context(), portalKey, &c) // unreadable means the default, like every other setting
 		return ok(w, c)
 	})
 	s.handle("PUT /api/v1/portal/settings", auth.RoleAdmin, func(w http.ResponseWriter, r *http.Request) error {

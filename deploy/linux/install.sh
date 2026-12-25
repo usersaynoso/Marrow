@@ -38,4 +38,5 @@ if command -v update-desktop-database >/dev/null 2>&1; then
     update-desktop-database "$apps" >/dev/null 2>&1 || true
 fi
 
+echo "If Marrow is already running, quit it from its icon and start it again to use this version."
 echo "Marrow is installed. Find it in your applications menu, or run: $bin/marrow desktop"

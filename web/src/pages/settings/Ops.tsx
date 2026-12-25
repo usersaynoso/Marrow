@@ -260,7 +260,7 @@ export function Backups() {
                 <div className="min-w-0 flex-1">
                   <p className="truncate text-sm font-semibold">{fmtDateTime(b.created_at)}</p>
                   <p className="mt-0.5 truncate text-[13px] text-muted">
-                    {b.kind === 'manual' ? 'Made by hand' : b.kind === 'pre-migration' ? 'Before an upgrade' : 'Scheduled'} · {fmtBytes(b.size_bytes)} · {b.name}
+                    {b.kind === 'manual' ? 'Made by hand' : b.kind === 'pre-migration' ? 'Before an update' : 'Scheduled'} · {fmtBytes(b.size_bytes)} · {b.name}
                   </p>
                 </div>
                 {b.missing ? (
@@ -287,6 +287,9 @@ export function Backups() {
             </li>
             <li>Start Marrow again. The database it replaced is kept beside the new one in case you change your mind.</li>
           </ol>
+          <p className="mt-3">
+            Marrow makes a <strong>Before an update</strong> copy by itself whenever a new version changes the database, and keeps the newest three. To go back to an older version of Marrow, restore the copy made before the update, then install the older version before starting it.
+          </p>
         </Panel>
       </Section>
       <Modal

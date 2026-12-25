@@ -13,6 +13,9 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"regexp"
+	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -199,7 +202,7 @@ func (s *Service) Create(ctx context.Context, kind string) (Entry, error) {
 		return e, err
 	}
 	e.ID, _ = res.LastInsertId()
-	s.prune(ctx, cfg)
+	s.prune(ctx, map[string]int{"scheduled": cfg.Keep, SnapshotKind: keepSnapshots})
 	return e, nil
 }
 
@@ -260,22 +263,86 @@ func (s *Service) Delete(ctx context.Context, id int64) error {
 	return err
 }
 
-// prune keeps the newest scheduled backups and the last three pre-migration
-// snapshots. Manual backups are the user's to delete.
-func (s *Service) prune(ctx context.Context, cfg Config) {
+// SnapshotKind marks the copy of the database taken before an update changes
+// it, and keepSnapshots is how many of those are kept.
+const (
+	SnapshotKind  = "pre-migration"
+	keepSnapshots = 3
+)
+
+// SnapshotName is the file name for a copy of a database with the given
+// schema, taken before an update.
+func SnapshotName(schema int, at time.Time) string {
+	return fmt.Sprintf("pre-migration-v%d-%s.db", schema, at.UTC().Format("20060102-150405"))
+}
+
+// FailedSnapshotName is what the copy is called once the update it was for has
+// failed. The name is the same each time, so that a Marrow which is restarted
+// over and over does not fill the disk.
+func FailedSnapshotName(schema int) string {
+	return fmt.Sprintf("pre-migration-v%d-failed-update.db", schema)
+}
+
+var snapshotName = regexp.MustCompile(`^pre-migration-v(\d+)-(\d{8}-\d{6})\.db$`)
+
+// Snapshots finds the copies taken before updates in a backup folder, newest
+// first. It works from the file names, so it needs no database.
+func Snapshots(dir string) []Entry {
+	files, _ := os.ReadDir(dir)
+	var out []Entry
+	for _, f := range files {
+		m := snapshotName.FindStringSubmatch(f.Name())
+		if m == nil {
+			continue
+		}
+		schema, err := strconv.Atoi(m[1])
+		at, terr := time.Parse("20060102-150405", m[2])
+		fi, ferr := f.Info()
+		if err != nil || terr != nil || ferr != nil {
+			continue
+		}
+		out = append(out, Entry{Name: f.Name(), Path: filepath.Join(dir, f.Name()), Kind: SnapshotKind, Size: fi.Size(), SchemaVersion: schema, CreatedAt: at.Unix()})
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].CreatedAt > out[j].CreatedAt })
+	return out
+}
+
+// TidySnapshots lists the pre-update copies the database does not know about
+// (it forgets them when one of them is restored) and removes all but the
+// newest few.
+func (s *Service) TidySnapshots(ctx context.Context) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	list, err := s.List(ctx) // forgets files that have gone or moved
+	if err != nil {
+		return
+	}
+	known := map[string]bool{}
+	for _, e := range list {
+		known[e.Name] = true // the name, not the path: the folder can be written in two ways
+	}
+	for _, e := range Snapshots(s.Dir) {
+		if known[e.Name] {
+			continue
+		}
+		if _, err := s.DB.ExecContext(ctx, `INSERT INTO backups (path, kind, size_bytes, schema_version, created_at) VALUES (?, ?, ?, ?, ?)`, e.Path, e.Kind, e.Size, e.SchemaVersion, e.CreatedAt); err != nil {
+			s.Log.Warn("snapshot not listed", "backup", e.Name, "err", err)
+		}
+	}
+	s.prune(ctx, map[string]int{SnapshotKind: keepSnapshots})
+}
+
+// prune keeps the newest few of each kind that has a limit. Manual backups are
+// the user's to delete.
+func (s *Service) prune(ctx context.Context, keep map[string]int) {
 	list, err := s.List(ctx)
 	if err != nil {
 		return
 	}
 	seen := map[string]int{}
 	for _, e := range list {
-		limit := 0
-		switch e.Kind {
-		case "scheduled":
-			limit = cfg.Keep
-		case "pre-migration":
-			limit = 3
-		default:
+		limit, limited := keep[e.Kind]
+		if !limited {
 			continue
 		}
 		seen[e.Kind]++
@@ -380,12 +447,12 @@ func Restore(ctx context.Context, archive, dbPath, dataDir string) (RestoreResul
 	if err != nil {
 		return res, err
 	}
-	known := 0 // the highest number, not the count: the numbering may have gaps
-	if n := len(migrations); n > 0 {
-		known = migrations[n-1].Version
+	known := db.Known(migrations)
+	newer := func(schema int) error {
+		return fmt.Errorf("that backup was made by a newer Marrow (schema %d, this build knows %d). Upgrade Marrow first", schema, known)
 	}
 	if man.SchemaVersion > known {
-		return res, fmt.Errorf("that backup was made by a newer Marrow (schema %d, this build knows %d). Upgrade Marrow first", man.SchemaVersion, known)
+		return res, newer(man.SchemaVersion)
 	}
 	if err := os.MkdirAll(filepath.Dir(dbPath), 0o750); err != nil {
 		return res, err
@@ -431,6 +498,13 @@ func Restore(ctx context.Context, archive, dbPath, dataDir string) (RestoreResul
 	if err := check(ctx, staged); err != nil {
 		return res, fmt.Errorf("the database in that backup is damaged: %w", err)
 	}
+	// A bare snapshot has no manifest to say so.
+	if st, err := db.Peek(ctx, staged, known); err != nil {
+		return res, fmt.Errorf("the database in that backup cannot be read: %w", err)
+	} else if st.Newer != nil {
+		return res, newer(st.Schema)
+	}
+	SameOwner(staged, dataDir)
 
 	stamp := time.Now().UTC().Format("20060102-150405")
 	if _, err := os.Stat(dbPath); err == nil {
@@ -439,11 +513,16 @@ func Restore(ctx context.Context, archive, dbPath, dataDir string) (RestoreResul
 			return res, fmt.Errorf("the current database could not be moved aside: %w", err)
 		}
 	}
-	// A leftover write-ahead log belongs to the old database.
+	// A leftover write-ahead log belongs to the old database, and may hold its
+	// latest changes, so it goes with it.
+	if res.PreviousDB != "" {
+		_ = os.Rename(dbPath+"-wal", res.PreviousDB+"-wal")
+	}
 	_ = os.Remove(dbPath + "-wal")
 	_ = os.Remove(dbPath + "-shm")
 	if err := os.Rename(staged, dbPath); err != nil {
 		if res.PreviousDB != "" {
+			_ = os.Rename(res.PreviousDB+"-wal", dbPath+"-wal")
 			_ = os.Rename(res.PreviousDB, dbPath)
 		}
 		return res, err
@@ -459,11 +538,31 @@ func Restore(ctx context.Context, archive, dbPath, dataDir string) (RestoreResul
 		if err := os.WriteFile(keyPath, key, 0o600); err != nil {
 			return res, fmt.Errorf("the database was restored but the master key could not be written: %w", err)
 		}
+		SameOwner(keyPath, dataDir)
 		res.KeyRestored = true
 	case len(key) == 0 && haveKey != nil && man.KeySource == "generated":
 		res.KeyNeeded = true
 	}
 	return res, nil
+}
+
+// PutBack makes the database at dbPath a copy of a snapshot again. Nothing may
+// have the database open. The snapshot stays where it is.
+func PutBack(snapshot, dbPath string) error {
+	staged := dbPath + ".restoring"
+	defer os.Remove(staged)
+	if err := copyFile(snapshot, staged); err != nil {
+		return err
+	}
+	SameOwner(staged, filepath.Dir(dbPath))
+	// The log belongs to the database being replaced, and would be played into
+	// the new one if it were still there.
+	for _, p := range []string{dbPath + "-wal", dbPath + "-shm"} {
+		if err := os.Remove(p); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
+	return os.Rename(staged, dbPath)
 }
 
 func extract(f *zip.File, dst string) error {
@@ -476,11 +575,7 @@ func extract(f *zip.File, dst string) error {
 	if err != nil {
 		return err
 	}
-	if _, err := io.Copy(out, rc); err != nil {
-		out.Close()
-		return err
-	}
-	return out.Close()
+	return finish(out, rc)
 }
 
 func copyFile(src, dst string) error {
@@ -493,11 +588,19 @@ func copyFile(src, dst string) error {
 	if err != nil {
 		return err
 	}
-	if _, err := io.Copy(out, in); err != nil {
-		out.Close()
-		return err
+	return finish(out, in)
+}
+
+// finish fills a new file and makes sure it has reached the disk.
+func finish(out *os.File, in io.Reader) error {
+	_, err := io.Copy(out, in)
+	if err == nil {
+		err = out.Sync()
 	}
-	return out.Close()
+	if cerr := out.Close(); err == nil {
+		err = cerr
+	}
+	return err
 }
 
 // check opens a database file read-only and runs SQLite's integrity check.

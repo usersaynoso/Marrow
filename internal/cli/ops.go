@@ -6,6 +6,8 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -37,6 +39,8 @@ func serverRunning(addr string) bool {
 	return strings.Contains(string(b), "marrow") || resp.StatusCode == http.StatusOK
 }
 
+func fileExists(p string) bool { _, err := os.Stat(p); return err == nil }
+
 func restore(cfg config.Config, args []string, stdout, stderr io.Writer) int {
 	force := false
 	var file string
@@ -54,6 +58,12 @@ func restore(cfg config.Config, args []string, stdout, stderr io.Writer) int {
 	if file == "" {
 		fmt.Fprintln(stderr, "usage: marrowctl backup restore FILE [--force]")
 		return 2
+	}
+	// A bare name, as Settings, Backups shows it, means one in the backups folder.
+	if _, err := os.Stat(file); err != nil && filepath.Base(file) == file {
+		if p := filepath.Join(cfg.DataDir, "backups", file); fileExists(p) {
+			file = p
+		}
 	}
 	if !force && serverRunning(cfg.Addr) {
 		fmt.Fprintf(stderr, "Marrow is running on %s. Stop it first, then run this again.\n(--force skips this check; restoring under a running server damages its database.)\n", cfg.Addr)

@@ -6,21 +6,14 @@ package db
 import (
 	"context"
 	"database/sql"
-	"embed"
 	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
-	"sort"
-	"strconv"
 	"strings"
 	"time"
 
 	_ "modernc.org/sqlite"
 )
-
-//go:embed migrations/*.sql
-var migrationFS embed.FS
 
 // Dialect is the seam for a second database engine.
 type Dialect interface {
@@ -82,99 +75,6 @@ func OpenMemory() (*DB, error) {
 		return nil, err
 	}
 	return d, nil
-}
-
-// Migration is one numbered schema change.
-type Migration struct {
-	Version int
-	Name    string
-	SQL     string
-}
-
-// Migrations lists the embedded migrations in order.
-func Migrations() ([]Migration, error) {
-	entries, err := fs.ReadDir(migrationFS, "migrations")
-	if err != nil {
-		return nil, err
-	}
-	var out []Migration
-	for _, e := range entries {
-		name := e.Name()
-		under := strings.IndexByte(name, '_')
-		if under < 1 {
-			return nil, fmt.Errorf("bad migration name %q", name)
-		}
-		v, err := strconv.Atoi(name[:under])
-		if err != nil {
-			return nil, fmt.Errorf("bad migration name %q", name)
-		}
-		b, err := migrationFS.ReadFile("migrations/" + name)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, Migration{Version: v, Name: strings.TrimSuffix(name, ".sql"), SQL: string(b)})
-	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Version < out[j].Version })
-	return out, nil
-}
-
-// SchemaVersion returns the highest applied migration, 0 for a new database.
-func (d *DB) SchemaVersion(ctx context.Context) (int, error) {
-	if _, err := d.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at INTEGER NOT NULL)`); err != nil {
-		return 0, err
-	}
-	var v sql.NullInt64
-	if err := d.QueryRowContext(ctx, `SELECT MAX(version) FROM schema_migrations`).Scan(&v); err != nil {
-		return 0, err
-	}
-	return int(v.Int64), nil
-}
-
-// Migrate applies pending migrations. beforeUpgrade, when set, is called once
-// before the first pending migration on a database that already has a schema,
-// so the caller can take a pre-migration snapshot.
-func (d *DB) Migrate(ctx context.Context, beforeUpgrade func(from, to int) error) (applied int, err error) {
-	cur, err := d.SchemaVersion(ctx)
-	if err != nil {
-		return 0, err
-	}
-	migs, err := Migrations()
-	if err != nil {
-		return 0, err
-	}
-	var pending []Migration
-	for _, m := range migs {
-		if m.Version > cur {
-			pending = append(pending, m)
-		}
-	}
-	if len(pending) == 0 {
-		return 0, nil
-	}
-	if cur > 0 && beforeUpgrade != nil {
-		if err := beforeUpgrade(cur, pending[len(pending)-1].Version); err != nil {
-			return 0, fmt.Errorf("pre-migration snapshot: %w", err)
-		}
-	}
-	for _, m := range pending {
-		tx, err := d.BeginTx(ctx, nil)
-		if err != nil {
-			return applied, err
-		}
-		if _, err := tx.ExecContext(ctx, m.SQL); err != nil {
-			_ = tx.Rollback()
-			return applied, fmt.Errorf("migration %s: %w", m.Name, err)
-		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)`, m.Version, m.Name, time.Now().Unix()); err != nil {
-			_ = tx.Rollback()
-			return applied, err
-		}
-		if err := tx.Commit(); err != nil {
-			return applied, err
-		}
-		applied++
-	}
-	return applied, nil
 }
 
 // Tx runs fn in a transaction, rolling back on error or panic.
@@ -250,6 +150,8 @@ func (d *DB) SnapshotTo(ctx context.Context, path string) error {
 		return err
 	}
 	_ = os.Remove(path)
-	_, err := d.ExecContext(ctx, `VACUUM INTO ?`, path)
-	return err
+	if _, err := d.ExecContext(ctx, `VACUUM INTO ?`, path); err != nil {
+		return err
+	}
+	return os.Chmod(path, 0o600) // it holds everything the database does
 }

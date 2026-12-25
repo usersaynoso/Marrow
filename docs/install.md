@@ -137,4 +137,4 @@ If you only want remote access and have no proxy, use the built-in Cloudflare Tu
 
 ## Updating
 
-Run the new installer (Windows), replace the app in Applications (Mac), install the new package, or replace the binary or pull the new image and restart. Marrow takes a backup of the database before it applies a schema change, and keeps it in the backups folder.
+Install the new version the same way as the old one and start it. Marrow updates its own database, takes a copy of it first, and puts everything back if that fails. [Updating](updating.md) has the steps for each system and how to go back to an older version.

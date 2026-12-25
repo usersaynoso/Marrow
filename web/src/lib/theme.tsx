@@ -53,7 +53,10 @@ function useMedia(query: string): boolean {
 }
 
 export function ThemeProvider({ children }: { children: ReactNode }) {
-  const [mode, setModeState] = useState<ThemeMode>(() => (read('marrow.theme') as ThemeMode) || 'auto')
+  const [mode, setModeState] = useState<ThemeMode>(() => {
+    const saved = read('marrow.theme')
+    return saved === 'light' || saved === 'dark' ? saved : 'auto'
+  })
   const [reducedGlass, setReducedState] = useState(() => read('marrow.reducedGlass') === '1')
   const [webgl2] = useState(detectWebGL2)
   const osDark = useMedia('(prefers-color-scheme: dark)') // live: follows the OS while in auto
