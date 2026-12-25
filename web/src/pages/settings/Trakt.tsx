@@ -1,23 +1,24 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Copy, ExternalLink, RefreshCw } from 'lucide-react'
-import { useEffect, useState, type FormEvent } from 'react'
+import { useEffect, useState } from 'react'
 import { Link } from 'react-router'
 
 import { api, ApiError, errorMessage } from '@/lib/api'
 import { copyText } from '@/lib/clipboard'
 import { fmtAgo, fmtClock, fmtIn } from '@/lib/format'
 import { useMe } from '@/lib/session'
-import { Badge, Button, ErrorNote, Field, Input, Note, Panel, Section, Spinner, Toggle } from '@/ui/kit'
+import { Badge, Button, ErrorNote, Note, Panel, Section, Spinner, Toggle } from '@/ui/kit'
 import { Modal } from '@/ui/overlay'
 import { notify } from '@/ui/toast'
 
 type Direction = 'both' | 'from' | 'to'
 type Review = { side: 'here' | 'there'; count: number; titles: string[] }
 type TraktLink = { name: string; linked_at: number; last_sync_at: number; pulled: number; pushed: number; needs_reconnect: boolean; retry_at: number; error: string; syncing: boolean; started: boolean; direction: Direction; preview: { send: number; take: number } | null; reviews: Review[] }
-type Status = { ready: boolean; off: boolean; has_app: boolean; link: TraktLink | null }
+type Status = { ready: boolean; has_app: boolean; link: TraktLink | null }
 type Attempt = { id: string; user_code: string; verification_url: string; expires_in: number; interval: number }
 
 const key = ['me', 'trakt']
+const notBuiltIn = "Trakt is only available in Marrow's official downloads. This copy was built without it."
 const linkStyle = 'inline-flex h-10 items-center gap-2 rounded-full border border-line px-4.5 text-sm font-medium hover:bg-ink/5 [&_svg]:size-4'
 const sentence = (s: string) => s.charAt(0).toUpperCase() + s.slice(1) + (s.endsWith('.') ? '' : '.')
 const marks = (n: number) => `${n.toLocaleString('en-GB')} ${n === 1 ? 'mark' : 'marks'}`
@@ -275,7 +276,7 @@ export function TraktAccount() {
             </Button>
           </div>
         </div>
-        {!s.ready && <Note tone="warn">{s.off ? 'An admin has switched Trakt off, so nothing is being synced.' : 'Trakt is no longer set up on this server, so nothing is being synced.'}</Note>}
+        {!s.ready && <Note tone="warn">{s.has_app ? 'An admin has switched Trakt off, so nothing is being synced.' : `${notBuiltIn} Nothing is being synced.`}</Note>}
         {!link.started && s.ready && !link.needs_reconnect && <Choose link={link} onDone={() => undefined} />}
         {link.started && link.reviews.map((r) => <Held key={r.side} review={r} direction={link.direction} />)}
         {link.error && !link.syncing && (
@@ -297,13 +298,14 @@ export function TraktAccount() {
         </Button>
       </div>
     )
+  else if (!s.has_app) body = <p className="text-sm text-muted">{notBuiltIn}</p>
   else
     body = (
       <p className="text-sm text-muted">
-        {s.off ? 'Trakt is switched off on this server.' : 'Trakt needs an app set up before anyone can connect.'}{' '}
+        Trakt is switched off on this server.{' '}
         {can('admin') ? (
           <Link to="/settings/trakt" className="font-medium text-accent hover:underline">
-            {s.off ? 'Switch it on' : 'Set it up'}
+            Switch it on
           </Link>
         ) : (
           'An admin can change that.'
@@ -340,98 +342,34 @@ export function TraktAccount() {
   )
 }
 
-type Config = { enabled: boolean; client_id: string; client_secret: string; redirect_uri: string; built_in: boolean }
+type Config = { enabled: boolean; built_in: boolean }
 
-const oob = 'urn:ietf:wg:oauth:2.0:oob'
-const code = 'rounded bg-ink/8 px-1.5 py-0.5 font-mono text-ink break-all'
-
-/** For admins: whether Trakt is offered, and with which app. */
+/** For admins: whether Trakt is offered. */
 export function TraktSettings() {
   const qc = useQueryClient()
   const q = useQuery({ queryKey: ['settings', 'trakt'], queryFn: () => api.get<Config>('/settings/trakt') })
-  const [v, setV] = useState<Config | null>(null)
-  // With an app built in, the form for another one stays out of the way.
-  const [own, setOwn] = useState(false)
-  useEffect(() => {
-    // Only to begin with, so that the switch does not undo what is being typed.
-    if (q.data) setV((now) => now ?? q.data)
-  }, [q.data])
   const save = useMutation({
-    mutationFn: ({ next }: { next: Config; form: boolean }) => api.put<Config>('/settings/trakt', next),
-    onSuccess: (d, { form }) => {
+    mutationFn: (enabled: boolean) => api.put<Config>('/settings/trakt', { enabled }),
+    onSuccess: (d) => {
       qc.setQueryData(['settings', 'trakt'], d)
       void qc.invalidateQueries({ queryKey: key })
-      setV((now) => (now && !form ? { ...now, enabled: d.enabled } : d))
       notify.success('Trakt settings saved')
     },
     onError: (e) => notify.error('Could not save', sentence(errorMessage(e))),
   })
-  if (!v || !q.data) return q.error ? <ErrorNote>{errorMessage(q.error)}</ErrorNote> : <Spinner />
-  const submit = (e: FormEvent) => {
-    e.preventDefault()
-    save.mutate({ next: v, form: true })
-  }
-  const changesApp = v.client_id.trim() !== q.data.client_id && (q.data.built_in || q.data.client_id !== '')
+  const v = q.data
+  if (!v) return q.error ? <ErrorNote>{errorMessage(q.error)}</ErrorNote> : <Spinner />
   return (
     <div className="max-w-2xl">
       <Section title="Trakt" description="Lets each person connect their own Trakt account, under Settings, Account. What they have watched then stays in step.">
         <Panel className="p-5">
-          <Toggle label="Offer Trakt" description="Switched off, nobody can connect and nothing is synced. Connections are kept." checked={v.enabled} onChange={(enabled) => save.mutate({ next: { ...q.data, enabled }, form: false })} disabled={save.isPending} />
+          <Toggle label="Offer Trakt" description="Switched off, nobody can connect and nothing is synced. Connections are kept." checked={v.enabled} onChange={(enabled) => save.mutate(enabled)} disabled={save.isPending} />
           <div className="mt-4 flex items-center gap-2 text-sm">
             Built-in Trakt app {v.built_in ? <Badge tone="good">Yes</Badge> : <Badge>No</Badge>}
           </div>
-          {v.built_in && !q.data.client_id && (
-            <p className="mt-2 text-[13px] text-muted">
-              Trakt is ready to use, with nothing to set up here. People connect their own account under Settings, Account.
-              {!own && (
-                <>
-                  {' '}
-                  <button type="button" className="font-medium text-accent hover:underline" onClick={() => setOwn(true)}>
-                    Use your own Trakt app instead
-                  </button>
-                </>
-              )}
-            </p>
-          )}
+          <p className="mt-2 text-[13px] text-muted">{v.built_in ? 'There is nothing to set up here. People connect their own account under Settings, Account.' : notBuiltIn}</p>
         </Panel>
       </Section>
-      {(own || !v.built_in || !!q.data.client_id) && (
-      <Section title="Your own Trakt app" description={v.built_in ? 'Optional. This build of Marrow has a Trakt app of its own, used when these are empty.' : undefined}>
-        <Panel className="p-5">
-          <form onSubmit={submit} className="flex flex-col gap-4">
-            {!v.built_in && !q.data.client_id && <Note tone="accent">This build of Marrow has no Trakt app of its own, so nobody can connect until you add one here.</Note>}
-            <ol className="list-decimal space-y-1.5 pl-5 text-[13px] text-muted">
-              <li>
-                Create an app at{' '}
-                <a href="https://trakt.tv/oauth/applications/new" target="_blank" rel="noreferrer" className="font-medium text-accent hover:underline">
-                  trakt.tv/oauth/applications/new
-                </a>
-                .
-              </li>
-              <li>
-                Enter <code className={code}>{oob}</code> as its redirect URI.
-              </li>
-              <li>Copy its client ID here. If Trakt gives you a client secret, copy that too.</li>
-            </ol>
-            <Field label="Client ID">
-              <Input autoComplete="off" spellCheck={false} value={v.client_id} onChange={(e) => setV({ ...v, client_id: e.target.value })} />
-            </Field>
-            <Field label="Client secret (optional)" hint="Leave it empty if Trakt did not give you one.">
-              <Input type="password" autoComplete="off" value={v.client_secret} onChange={(e) => setV({ ...v, client_secret: e.target.value })} />
-            </Field>
-            <Field label="Redirect URI" hint="It must match the one your app has on Trakt.">
-              <Input autoComplete="off" spellCheck={false} value={v.redirect_uri} onChange={(e) => setV({ ...v, redirect_uri: e.target.value })} />
-            </Field>
-            {changesApp && <Note tone="warn">Everyone who has connected will have to connect again with the new app.</Note>}
-            <div>
-              <Button type="submit" variant="primary" loading={save.isPending}>
-                Save
-              </Button>
-            </div>
-          </form>
-        </Panel>
-      </Section>
-      )}
       <p className="text-xs text-muted">Marrow uses Trakt but is not endorsed or certified by Trakt.</p>
     </div>
   )

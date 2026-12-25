@@ -4,6 +4,10 @@ Marrow can keep what you have watched in step with your account on [Trakt](https
 
 Marrow uses Trakt but is not endorsed or certified by Trakt.
 
+## If Trakt sent you here
+
+If Trakt sent you here, you can close this tab and go back to Marrow.
+
 ## Connecting
 
 1. Open Settings, Account and find **Trakt**.
@@ -22,7 +26,7 @@ Marrow uses Trakt but is not endorsed or certified by Trakt.
 
 **Disconnect**, in the same place, stops the syncing. Everything stays marked as it is, in Marrow and on Trakt. Disconnecting, or a sync that fails, never deletes anything on Trakt.
 
-If Trakt turns you down even though you approved it, the Trakt app Marrow uses may not be open to your account yet. New Trakt apps only work for their owner and the people the owner has invited. An admin can use their own app instead: see below.
+If Trakt turns you down even though you approved it, Marrow's Trakt app may not be open to your account. Trakt can limit how many people may use an app, above all while it counts as being in development.
 
 ## What is synced
 
@@ -68,15 +72,13 @@ Good to know:
 
 The Trakt section says what is wrong. **Needs reconnecting** means Trakt no longer accepts the connection, for example because you removed Marrow under Connected apps on Trakt. Press **Connect again**. Marrow leaves Trakt alone until you do.
 
-## Using your own Trakt app
+It also appears, once, if you connected while your server used a different Trakt app from the one Marrow uses now. What is marked as watched is not affected.
 
-Released versions of Marrow come with a Trakt app of their own. A version you build yourself does not, and you may prefer your own anyway. An admin sets it under Settings, Trakt:
+## Where Trakt is available
 
-1. Create an app at [trakt.tv/oauth/applications/new](https://trakt.tv/oauth/applications/new).
-2. Enter `urn:ietf:wg:oauth:2.0:oob` as its redirect URI. If Trakt insists on a web address, use any address of yours, and enter the same one in Marrow. It is never opened.
-3. Copy the client ID to Marrow. Copy the client secret too if Trakt gives you one.
+Trakt works in Marrow's official downloads: the Docker image, the installers, the packages and the archives. There is nothing to set up. A copy built from the source code has no Trakt, and says so under Settings, Trakt.
 
-Changing the app means everyone has to connect again. The same page has a switch that turns Trakt off for the whole server.
+An admin can switch Trakt off for the whole server under Settings, Trakt. Connections are kept, but nothing is synced until it is switched on again.
 
 ## Privacy
 

@@ -118,7 +118,8 @@ func (f *fake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		f.tokens(w)
 	case "POST /oauth/token":
-		if body["refresh_token"] != f.refresh || body["redirect_uri"] == "" || body["grant_type"] != "refresh_token" {
+		// The address registered with Trakt, spelled out: it must match exactly.
+		if body["refresh_token"] != f.refresh || body["redirect_uri"] != "https://usersaynoso.github.io/Marrow/trakt" || body["grant_type"] != "refresh_token" {
 			w.WriteHeader(400)
 			_, _ = w.Write([]byte(`{"error":"invalid_grant","error_description":"no"}`))
 			return
@@ -523,26 +524,71 @@ func TestTraktPagesAreTraktsOwn(t *testing.T) {
 	}
 }
 
-func TestOwnAppAndItsSecret(t *testing.T) {
+// What 0.1.7 let an admin set is gone after a start, and never used before it.
+func TestAnAppOfOnesOwnIsCleared(t *testing.T) {
 	e := newEnv(t)
 	enc, _ := e.svc.Box.Encrypt("their-secret")
-	if err := e.svc.Settings.Set(e.ctx, SettingsKey, Settings{ClientID: "their-app", SecretEnc: enc, Redirect: "https://example.org/cb"}); err != nil {
-		t.Fatal(err)
-	}
 	e.connect(1)
-	e.expire()
+	e.exec(`INSERT INTO trakt_links (user_id, account_id, username, client_id, tokens_enc, linked_at, started, direction, pulled) SELECT 2, 'u-2', 'bob_on_trakt', 'their-app', tokens_enc, 5, 1, 'from', 7 FROM trakt_links WHERE user_id = 1`)
+	for _, off := range []bool{true, false} {
+		if err := e.svc.Settings.Set(e.ctx, SettingsKey, map[string]any{"off": off, "client_id": "their-app", "client_secret_enc": enc, "redirect_uri": "https://example.org/cb"}); err != nil {
+			t.Fatal(err)
+		}
+		if app, ok := e.svc.App(e.ctx); app.ClientID != "built-in-client-id" || ok == off {
+			t.Errorf("off %v: %+v %v", off, app, ok)
+		}
+		if err := e.svc.Tidy(e.ctx); err != nil {
+			t.Fatal(err)
+		}
+		var stored string
+		if err := e.db.QueryRow(`SELECT value FROM settings WHERE key = 'trakt'`).Scan(&stored); err != nil || stored != fmt.Sprintf(`{"off":%v}`, off) {
+			t.Errorf("stored %s, %v", stored, err)
+		}
+	}
+
+	// A connection made with the built-in app carries on, with no secret sent.
+	if st := e.status(1); st.NeedsReconnect || st.Error != "" {
+		t.Errorf("the built-in app's link: %+v", st)
+	}
+	e.trakt.films[101] = []int64{1000}
+	l, _ := e.svc.link(e.ctx, 1)
+	l.tokens.ExpiresAt = 1
+	old, _ := e.svc.Box.EncryptJSON(l.tokens)
+	e.exec(`UPDATE trakt_links SET tokens_enc = ? WHERE user_id = 1`, old)
 	e.sync()
-	sent := strings.Join(e.trakt.bodies, "\n")
-	if strings.Count(sent, `"client_secret":"their-secret"`) != 2 || !strings.Contains(sent, `"redirect_uri":"https://example.org/cb"`) || strings.Contains(sent, "built-in") {
+	e.want(film, true, 1)
+	if sent := strings.Join(e.trakt.bodies, "\n"); strings.Contains(sent, "client_secret") || strings.Contains(sent, "their-") || !strings.Contains(sent, `"redirect_uri":"`+redirect+`"`) {
 		t.Errorf("sent:\n%s", sent)
 	}
-	// Going back to the built-in app leaves tokens that are not for it.
-	if err := e.svc.Settings.Set(e.ctx, SettingsKey, Settings{}); err != nil {
-		t.Fatal(err)
+
+	// One made with another app is kept, and says what to do.
+	st := e.status(2)
+	if !st.NeedsReconnect || !strings.Contains(st.Error, "different Trakt app") || !strings.Contains(st.Error, "Connect again") || st.Name != "bob_on_trakt" || st.Pulled != 7 || st.Direction != FromTrakt || !st.Started {
+		t.Errorf("the other app's link: %+v", st)
 	}
 	n := len(e.trakt.calls)
-	if err := e.svc.Sync(e.ctx, 1); !errors.Is(err, ErrSignedOut) || !e.status(1).NeedsReconnect || len(e.trakt.calls) != n {
-		t.Errorf("another app: %v %+v", err, e.status(1))
+	if err := e.svc.Sync(e.ctx, 2); err != nil || len(e.trakt.calls) != n {
+		t.Errorf("Trakt was asked with another app's tokens: %v", err)
+	}
+	e.connect(2)
+	if st := e.status(2); st.NeedsReconnect || st.Error != "" {
+		t.Errorf("connected again: %+v", st)
+	}
+}
+
+// Without waiting for a start, too, and never with a build that has no app.
+func TestALinkToAnotherAppNeedsReconnecting(t *testing.T) {
+	e := newEnv(t)
+	e.connect(1)
+	e.exec(`UPDATE trakt_links SET client_id = 'their-app'`)
+	e.svc.BuiltIn = ""
+	if err := e.svc.Tidy(e.ctx); err != nil || e.status(1).NeedsReconnect {
+		t.Errorf("no app: %v %+v", err, e.status(1))
+	}
+	e.svc.BuiltIn = "built-in-client-id"
+	n := len(e.trakt.calls)
+	if err := e.svc.Sync(e.ctx, 1); !errors.Is(err, ErrOtherApp) || !e.status(1).NeedsReconnect || !strings.Contains(e.status(1).Error, "different Trakt app") || len(e.trakt.calls) != n {
+		t.Errorf("%v %+v", err, e.status(1))
 	}
 }
 
@@ -571,6 +617,31 @@ func TestRenewing(t *testing.T) {
 	e.sync()
 	if st := e.status(1); st.Error != "" {
 		t.Errorf("the error stayed: %+v", st)
+	}
+}
+
+// A renewal refused over the redirect address is not tried over and over.
+func TestRenewalRefusedForItsRedirect(t *testing.T) {
+	for _, code := range []string{"invalid_grant", "invalid_request", "redirect_uri_mismatch"} {
+		e := newEnv(t)
+		e.connect(1)
+		e.expire()
+		e.trakt.instead["/oauth/token"] = func(w http.ResponseWriter, _ *http.Request) bool {
+			w.WriteHeader(400)
+			_, _ = fmt.Fprintf(w, `{"error":%q,"error_description":"The redirect uri does not match"}`, code)
+			return true
+		}
+		if err := e.svc.Sync(e.ctx, 1); !errors.Is(err, ErrSignedOut) {
+			t.Errorf("%s: %v", code, err)
+		}
+		if st := e.status(1); !st.NeedsReconnect || st.Error != "Trakt no longer accepts this connection. Connect again to carry on" {
+			t.Errorf("%s: %+v", code, st)
+		}
+		_ = e.svc.Task(e.ctx)
+		_ = e.svc.Sync(e.ctx, 1)
+		if n := e.trakt.count("POST /oauth/token"); n != 1 {
+			t.Errorf("%s: asked %d times", code, n)
+		}
 	}
 }
 

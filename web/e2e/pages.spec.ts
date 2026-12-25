@@ -59,6 +59,42 @@ test('a settings section opens at its top, with the list still in view', async (
   await expect(about).toBeInViewport()
 })
 
+test('an update comes with every step, and each command can be copied', async ({ page, context }) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write'])
+  const problems = watch(page)
+  const release = { version: '0.1.8', beta: true, page: 'https://example.test/r', published: '2026-12-26T10:00:00Z', file: '', file_url: '', file_size: 0, docker_pull: 'docker pull ghcr.io/usersaynoso/marrow:0.1.8' }
+  const compose = { title: 'If you use Docker Compose', steps: [{ text: 'Fetch the new image.', command: 'docker compose pull' }, { text: 'Make the container again from it and start it.', command: 'docker compose up -d' }] }
+  const run = { title: 'If you started Marrow with docker run', steps: [{ text: 'Remove it.', command: 'docker rm marrow' }, { text: 'Start Marrow with the same command as before.', command: '' }] }
+  let latest: object = { ...release, how: { intro: 'Fetching a new image does not change a container that is already running.', guides: [compose, run] } }
+  await page.route('**/api/v1/updates', (r) => r.fulfill({ json: { current: '0.1.7', channel: 'beta', checked_at: Math.floor(Date.now() / 1000), latest, available: true, error: '', notes: [] } }))
+  await page.goto('/settings/about')
+  await expect(page.getByText('Marrow 0.1.8 is out. You have 0.1.7.')).toBeVisible()
+  await expect(page.getByText('does not change a container that is already running')).toBeVisible()
+  const lists = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Updates', exact: true }) }).locator('ol')
+  await expect(lists).toHaveCount(2)
+  await expect(page.getByRole('heading', { name: 'If you use Docker Compose' })).toBeVisible()
+  await expect(lists.nth(0).getByRole('listitem')).toHaveCount(2)
+  await expect(lists.nth(1).getByRole('button')).toHaveCount(1)
+  for (const command of ['docker compose pull', 'docker compose up -d', 'docker rm marrow']) {
+    await page.getByRole('button', { name: `Copy ${command}`, exact: true }).click()
+    await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(command)
+  }
+  await expect(page.getByText('Marrow updates its own database the first time the new version starts')).toBeVisible()
+  await expect(page.getByRole('link', { name: 'More about updating' })).toHaveAttribute('href', /docs\/updating\.md$/)
+
+  // A program on this computer has one list, and its file to download.
+  latest = { ...release, docker_pull: '', file: 'Marrow.dmg', file_url: 'https://example.test/d', file_size: 20_000_000, how: { intro: '', guides: [{ title: '', steps: [{ text: 'Quit Marrow.', command: '' }] }] } }
+  await page.reload()
+  await expect(lists.getByText('Quit Marrow.')).toBeVisible()
+  await expect(page.getByRole('button', { name: /^Download 0\.1\.8/ })).toBeVisible()
+  // And a release with nothing for it says so.
+  latest = { ...release, docker_pull: '', how: null }
+  await page.reload()
+  await expect(page.getByText('no ready-made download for this computer')).toBeVisible()
+  await expect(lists).toHaveCount(0)
+  expect(problems).toEqual([])
+})
+
 test('changing a password needs it typed twice, and says so while typing', async ({ page }) => {
   await page.goto('/settings/account')
   const change = page.getByRole('button', { name: 'Change password' })

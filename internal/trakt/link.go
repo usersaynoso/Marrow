@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"strings"
@@ -28,14 +29,10 @@ const SettingsKey = "trakt"
 // Settings is what an admin can change.
 type Settings struct {
 	Off bool `json:"off"` // nobody may connect, and nothing is synced
-	// An app of the admin's own, used instead of the one built in.
-	ClientID  string `json:"client_id"`
-	SecretEnc string `json:"client_secret_enc"`
-	Redirect  string `json:"redirect_uri"`
 }
 
 var (
-	ErrNotOffered = errors.New("Trakt is not set up on this server")
+	ErrNotOffered = errors.New("Trakt is not available on this server")
 	ErrNotLinked  = errors.New("no Trakt account is connected")
 	// ErrNoAttempt: a sign-in that ended, was replaced, or is someone else's.
 	ErrNoAttempt = errors.New("that sign-in is no longer open. Start again")
@@ -50,8 +47,9 @@ type Service struct {
 	Hub      *events.Hub
 	Log      *slog.Logger
 	Client   *Client
-	// BuiltIn is the client ID of Marrow's own Trakt app, stamped into
-	// release builds. Empty in others.
+	// BuiltIn is the client ID of Marrow's own Trakt app, the only one used.
+	// It is stamped into release builds and empty in others, which therefore
+	// have no Trakt.
 	BuiltIn string
 
 	mu       sync.Mutex
@@ -73,23 +71,38 @@ func (s *Service) Config(ctx context.Context) Settings {
 	return c
 }
 
-// App returns the app to connect with. ok is false when there is none, or
-// when an admin has switched Trakt off.
+// App returns the app to connect with. ok is false when this build has none,
+// or when an admin has switched Trakt off.
 func (s *Service) App(ctx context.Context) (app App, ok bool) {
-	c := s.Config(ctx)
-	app = App{ClientID: s.BuiltIn, Redirect: DefaultRedirect}
-	if c.ClientID != "" {
-		app.ClientID = c.ClientID
-		if c.Redirect != "" {
-			app.Redirect = c.Redirect
-		}
-		var err error
-		if app.Secret, err = s.Box.Decrypt(c.SecretEnc); err != nil {
-			s.Log.Warn("the Trakt client secret cannot be read")
+	return App{ClientID: s.BuiltIn}, s.BuiltIn != "" && !s.Config(ctx).Off
+}
+
+// Tidy clears up after version 0.1.7, where an admin could set a Trakt app of
+// their own. What was stored of it is removed, its sealed secret included, and
+// connections made with another app than Marrow's are marked as needing to be
+// made again: their tokens are of no use to this one. Nothing else about them
+// changes. It runs at every start, and does nothing when there is nothing to do.
+func (s *Service) Tidy(ctx context.Context) error {
+	var stored map[string]json.RawMessage
+	if _, err := s.Settings.Get(ctx, SettingsKey, &stored); err == nil {
+		_, id := stored["client_id"]
+		_, secret := stored["client_secret_enc"]
+		_, redirect := stored["redirect_uri"]
+		if id || secret || redirect {
+			if err := s.Settings.Set(ctx, SettingsKey, s.Config(ctx)); err != nil {
+				return err
+			}
 		}
 	}
-	return app, app.ClientID != "" && !c.Off
+	if s.BuiltIn == "" {
+		return nil // nothing to compare with, and nothing is synced
+	}
+	_, err := s.DB.ExecContext(ctx, `UPDATE trakt_links SET needs_reconnect = 1, retry_at = 0, last_error = ? WHERE client_id != ? AND needs_reconnect = 0`, again(ErrOtherApp), s.BuiltIn)
+	return err
 }
+
+// again words a lost connection for the person whose it is.
+func again(err error) string { return err.Error() + ". Connect again to carry on" }
 
 // --------------------------------------------------------------- one at a time
 
@@ -419,7 +432,10 @@ func (s *Service) open(ctx context.Context, l *link) (*session, error) {
 		return nil, ErrNotOffered
 	}
 	// Tokens belong to the app they were given to.
-	if l.reconnect || l.unreadTokens || app.ClientID != l.clientID {
+	if app.ClientID != l.clientID {
+		return nil, ErrOtherApp
+	}
+	if l.reconnect || l.unreadTokens {
 		return nil, ErrSignedOut
 	}
 	c := &session{s: s, l: l, app: app}

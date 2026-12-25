@@ -6,8 +6,8 @@ import { watch } from './shared'
 const link = { name: 'ann_on_trakt', linked_at: 1, last_sync_at: Math.floor(Date.now() / 1000) - 600, pulled: 1, pushed: 1204, needs_reconnect: false, retry_at: 0, error: '', syncing: false, started: true, direction: 'both', preview: null as null | { send: number; take: number }, reviews: [] as { side: string; count: number; titles: string[] }[] }
 type Link = typeof link
 
-async function trakt(page: Page, first: { ready?: boolean; off?: boolean; link?: Link | null }) {
-  const state = { ready: true, off: false, has_app: true, link: null as Link | null, ...first }
+async function trakt(page: Page, first: { ready?: boolean; link?: Link | null }) {
+  const state = { ready: true, has_app: true, link: null as Link | null, ...first }
   const calls: string[] = []
   await page.route('**/api/v1/me/trakt', (r) => {
     if (r.request().method() === 'DELETE') {
@@ -150,32 +150,53 @@ test('trouble with a connection is said in plain words', async ({ page }) => {
   await expect(box.getByRole('alert')).toHaveText('Trakt no longer accepts this connection. Connect again to carry on.')
   await expect(box.getByRole('button', { name: 'Connect again' })).toBeEnabled()
   await expect(box.getByRole('button', { name: 'Sync now' })).toHaveCount(0)
-  Object.assign(state, { ready: false, off: true, link })
+  Object.assign(state, { ready: false, link })
   await page.reload()
   await expect(box.getByText(/switched Trakt off/)).toBeVisible()
   await expect(box.getByRole('button', { name: 'Sync now' })).toBeDisabled()
 })
 
-test('an admin adds an app of their own when there is none', async ({ page }) => {
+test('a connection made with another app asks to be made again', async ({ page }) => {
+  await trakt(page, { link: { ...link, needs_reconnect: true, error: 'this connection was made with a different Trakt app, which Marrow no longer uses. Connect again to carry on' } })
+  await page.goto('/settings/account')
+  const box = section(page)
+  await expect(box.getByRole('alert')).toHaveText('This connection was made with a different Trakt app, which Marrow no longer uses. Connect again to carry on.')
+  await expect(box.getByRole('button', { name: 'Connect again' })).toBeEnabled()
+})
+
+test('a copy built without Trakt says so, and offers no app of your own', async ({ page }) => {
   // The real server: a build made for tests has no Trakt app.
   const problems = watch(page)
+  const missing = "Trakt is only available in Marrow's official downloads. This copy was built without it."
   await page.goto('/settings/account')
-  await expect(section(page).getByText('Trakt needs an app set up')).toBeVisible()
-  await section(page).getByRole('link', { name: 'Set it up' }).click()
-  await expect(page.getByText('has no Trakt app of its own')).toBeVisible()
-  await expect(page.getByText('Built-in Trakt app No')).toBeVisible()
-  await expect(page.getByRole('link', { name: 'trakt.tv/oauth/applications/new' })).toBeVisible()
-  await expect(page.getByLabel('Redirect URI')).toHaveValue('urn:ietf:wg:oauth:2.0:oob')
-  await page.getByLabel('Client ID').fill('my-own-app')
-  await page.getByLabel('Client secret (optional)').fill('a-secret-of-mine')
-  await page.getByRole('button', { name: 'Save' }).click()
-  await expect(page.getByLabel('Client secret (optional)')).toHaveValue('********')
-  await page.goto('/settings/account')
-  await expect(section(page).getByRole('button', { name: 'Connect' })).toBeVisible()
+  await expect(section(page).getByText(missing)).toBeVisible()
+  await expect(section(page).getByRole('button')).toHaveCount(0)
   await page.goto('/settings/trakt')
-  await page.getByLabel('Client ID').fill('')
-  await expect(page.getByText('will have to connect again')).toBeVisible()
-  await page.getByRole('button', { name: 'Save' }).click()
-  await expect(page.getByText('has no Trakt app of its own')).toBeVisible()
+  await expect(page.getByText(missing)).toBeVisible()
+  await expect(page.getByText('Built-in Trakt app No')).toBeVisible()
+  await expect(page.getByLabel('Client ID')).toHaveCount(0)
+  const offer = page.getByRole('switch', { name: 'Offer Trakt' })
+  await expect(offer).toBeChecked()
+  await offer.click()
+  await expect(offer).not.toBeChecked()
+  await page.reload()
+  await expect(offer).not.toBeChecked()
+  await offer.click()
+  await expect(offer).toBeChecked()
   expect(problems).toEqual([])
+})
+
+test('with the app built in there is only the switch', async ({ page }) => {
+  const sent: unknown[] = []
+  await page.route('**/api/v1/settings/trakt', (r) => {
+    if (r.request().method() === 'PUT') sent.push(r.request().postDataJSON())
+    return r.fulfill({ json: { enabled: sent.length === 0, built_in: true } })
+  })
+  await page.goto('/settings/trakt')
+  await expect(page.getByText('Built-in Trakt app Yes')).toBeVisible()
+  await expect(page.getByText('nothing to set up here')).toBeVisible()
+  await expect(page.getByText(/own Trakt app/)).toHaveCount(0)
+  await page.getByRole('switch', { name: 'Offer Trakt' }).click()
+  await expect(page.getByRole('switch', { name: 'Offer Trakt' })).not.toBeChecked()
+  expect(sent).toEqual([{ enabled: false }])
 })

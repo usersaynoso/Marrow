@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -42,14 +43,17 @@ type Config struct {
 
 // Release is one published version.
 type Release struct {
-	Version    string `json:"version"`
-	Beta       bool   `json:"beta"`
-	Page       string `json:"page"`
-	Published  string `json:"published"`
-	File       string `json:"file"`     // the download for this computer, "" when there is none
-	FileURL    string `json:"file_url"` //
-	FileSize   int64  `json:"file_size"`
-	DockerPull string `json:"docker_pull"` // set when Marrow runs in a container
+	Version   string `json:"version"`
+	Beta      bool   `json:"beta"`
+	Page      string `json:"page"`
+	Published string `json:"published"`
+	File      string `json:"file"`     // the download for this computer, "" when there is none
+	FileURL   string `json:"file_url"` //
+	FileSize  int64  `json:"file_size"`
+	// DockerPull is the pull command alone, set when Marrow runs from its
+	// image. How has the whole of what to do; this is kept for older readers.
+	DockerPull string `json:"docker_pull"`
+	How        *How   `json:"how"` // nil when the release has nothing for this computer
 }
 
 // Status is what the About page shows.
@@ -120,17 +124,19 @@ func (s *Service) Status(ctx context.Context) Status {
 }
 
 type ghRelease struct {
-	Tag        string `json:"tag_name"`
-	Draft      bool   `json:"draft"`
-	Prerelease bool   `json:"prerelease"`
-	Page       string `json:"html_url"`
-	Published  string `json:"published_at"`
-	Body       string `json:"body"`
-	Assets     []struct {
-		Name string `json:"name"`
-		URL  string `json:"browser_download_url"`
-		Size int64  `json:"size"`
-	} `json:"assets"`
+	Tag        string    `json:"tag_name"`
+	Draft      bool      `json:"draft"`
+	Prerelease bool      `json:"prerelease"`
+	Page       string    `json:"html_url"`
+	Published  string    `json:"published_at"`
+	Body       string    `json:"body"`
+	Assets     []ghAsset `json:"assets"`
+}
+
+type ghAsset struct {
+	Name string `json:"name"`
+	URL  string `json:"browser_download_url"`
+	Size int64  `json:"size"`
 }
 
 // Check asks GitHub for the releases and remembers the answer.
@@ -234,7 +240,13 @@ func (s *Service) newest(list []ghRelease, channel string) *Release {
 	}
 	v := strings.TrimPrefix(best.Tag, "v")
 	out := &Release{Version: v, Beta: best.Prerelease, Page: best.Page, Published: best.Published}
-	if s.Runtime.InContainer {
+	has := func(file string) bool {
+		return file != "" && slices.ContainsFunc(best.Assets, func(a ghAsset) bool { return a.Name == file })
+	}
+	out.How = howTo(v, s.Runtime, has)
+	// An LXC container is a whole Linux system, with Marrow installed in it as
+	// on any other. The rest run Marrow's image.
+	if s.Runtime.InContainer && s.Runtime.Kind != "lxc" {
 		out.DockerPull = "docker pull " + Image + ":" + v
 		return out
 	}

@@ -1,6 +1,6 @@
 VERSION ?= $(shell git describe --tags --always 2>/dev/null || echo 0.1.0-dev)
 # The client ID of Marrow's own Trakt app, from the environment. Empty is fine:
-# an admin can then use their own (docs/trakt.md). The shell fills it in, so
+# the build then has no Trakt (docs/development.md). The shell fills it in, so
 # make never prints it.
 TRAKT_CLIENT_ID ?=
 export TRAKT_CLIENT_ID

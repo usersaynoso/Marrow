@@ -23,7 +23,8 @@ FROM --platform=$BUILDPLATFORM golang:${GO_VERSION}-alpine AS build
 ARG TARGETOS
 ARG TARGETARCH
 ARG VERSION=dev
-# The client ID of Marrow's own Trakt app. Empty is fine (docs/trakt.md).
+# The client ID of Marrow's own Trakt app. Empty is fine: the image then
+# has no Trakt (docs/development.md).
 ARG TRAKT_CLIENT_ID=
 WORKDIR /src
 COPY go.mod go.sum ./

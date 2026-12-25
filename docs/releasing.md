@@ -58,9 +58,11 @@ Nothing is built or uploaded by hand. If a platform fails, fix the cause and rel
 
 ## The Trakt client ID
 
-Release builds carry the client ID of Marrow's own Trakt app, so that people can connect to Trakt without making an app themselves ([trakt.md](trakt.md)). It is the repository secret `TRAKT_CLIENT_ID` (Settings, Secrets and variables, Actions) and is never committed. The Release workflow passes it to the Mac app, the Linux and Windows programs and the Docker image; the Linux packages and the Windows installer are made from those programs. CI does not get it.
+Release builds carry the client ID of Marrow's own Trakt app, which is the only one Marrow uses ([trakt.md](trakt.md)). It is the repository secret `TRAKT_CLIENT_ID` (Settings, Secrets and variables, Actions) and is never committed. The Release workflow passes it to the Mac app, the Linux and Windows programs and the Docker image; the Linux packages and the Windows installer are made from those programs. CI does not get it.
 
-If the secret is missing, the release still builds, and Trakt then asks the admin for an app of their own. After a release, open Settings, Trakt on an installed copy: **Built-in Trakt app** should say Yes.
+The secret must hold the ID of the app that has Production access on Trakt, not of an earlier Development one. The app's redirect URI on Trakt must be exactly `https://usersaynoso.github.io/Marrow/trakt`, which is `redirect` in `internal/trakt/client.go`. If the ID ever changes, everyone who connected with the old one is asked to connect again.
+
+If the secret is missing, the release still builds, but nobody can use Trakt with it. After a release, open Settings, Trakt on an installed copy: **Built-in Trakt app** should say Yes.
 
 The ID is kept out of the workflow logs: GitHub masks it, make and the Mac script never print it, and nothing runs with `set -x`. Do not add that to a step that has the ID. It is not a secret once released, though, and that is accepted. It can be read out of any published program, and because it is a Docker build argument it may also show in the image's build record (provenance) or in `docker history` of the build stage. It names the app and is not a password.
 
@@ -107,7 +109,15 @@ The ID is kept out of the workflow logs: GitHub masks it, make and the Mac scrip
    docker buildx imagetools inspect ghcr.io/usersaynoso/marrow:0.1.1
    ```
 
-A release is not finished until both checks pass.
+   Last, check that anyone can pull the image without signing in. This asks for it as a stranger would:
+
+   ```bash
+   curl -fsS -o /dev/null -w '%{http_code}\n' -H "Authorization: Bearer $(curl -fsS 'https://ghcr.io/token?scope=repository:usersaynoso/marrow:pull' | sed 's/.*"token":"\([^"]*\)".*/\1/')" -H 'Accept: application/vnd.oci.image.index.v1+json' https://ghcr.io/v2/usersaynoso/marrow/manifests/0.1.1
+   ```
+
+   It must say `200`. If it fails, the package is private and `docker pull` is refused for everyone, as it was until 0.1.7. The owner can change that on GitHub: open the `marrow` package, then Package settings, Change visibility, Public. Then check again.
+
+A release is not finished until all three checks pass.
 
 ## Installed programs, not loose binaries
 

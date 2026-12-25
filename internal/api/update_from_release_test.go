@@ -69,7 +69,7 @@ func TestEveryReleaseUpdatesAndWorks(t *testing.T) {
 				"/settings/requests":     `"default_quota":5`,
 				"/settings/metadata":     "",
 				"/settings/subtitles":    `"fr"`,
-				"/settings/trakt":        "",
+				"/settings/trakt":        `{"built_in":false,"enabled":true}`,
 				"/indexers":              "My indexer",
 				"/download-clients":      "qBittorrent",
 				"/storage-backends":      "NAS",

@@ -137,4 +137,4 @@ If you only want remote access and have no proxy, use the built-in Cloudflare Tu
 
 ## Updating
 
-Install the new version the same way as the old one and start it. Marrow updates its own database, takes a copy of it first, and puts everything back if that fails. [Updating](updating.md) has the steps for each system and how to go back to an older version.
+Settings, About says when a newer version is out, with the steps for your system. With Docker, fetching the new image is not enough: the container has to be made again from it. Marrow updates its own database, takes a copy of it first, and puts everything back if that fails. [Updating](updating.md) has the steps for each system and how to go back to an older version.

@@ -193,7 +193,9 @@ func (s *Service) settleUp(ctx context.Context, userID int64, err error) {
 	switch {
 	case err == nil:
 	case errors.Is(err, ErrSignedOut):
-		reconnect, message = true, ErrSignedOut.Error()+". Connect again to carry on"
+		reconnect, message = true, again(ErrSignedOut)
+	case errors.Is(err, ErrOtherApp):
+		reconnect, message = true, again(ErrOtherApp)
 	case errors.As(err, &w):
 		retry, message = time.Now().Add(w.Wait).Unix(), w.Error()
 	case errors.Is(err, context.DeadlineExceeded):

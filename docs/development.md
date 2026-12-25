@@ -19,7 +19,7 @@ Needs Go 1.27 and Node 24.
 make all
 ```
 
-That builds the web app into `web/dist` and then both binaries into `bin/`. `make build` rebuilds just the binaries. A build has no Trakt app of its own unless `TRAKT_CLIENT_ID` is set in the environment; add one under Settings, Trakt instead.
+That builds the web app into `web/dist` and then both binaries into `bin/`. `make build` rebuilds just the binaries. A build has no Trakt unless `TRAKT_CLIENT_ID`, the client ID of a Trakt app, is set in the environment when it is built. There is no setting for it afterwards.
 
 For work on the interface, run the server and Vite side by side. Vite proxies API calls to the server:
 

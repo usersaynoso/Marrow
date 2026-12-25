@@ -292,3 +292,41 @@ func TestUnreadableSettingsDoNotStopMarrow(t *testing.T) {
 		a.Close()
 	}
 }
+
+// 0.1.7 let an admin set a Trakt app of their own. Starting this version clears
+// it, asks whoever connected with it to connect again, and leaves everyone else
+// connected.
+func TestAnOwnTraktAppIsClearedByUpdating(t *testing.T) {
+	was := config.TraktClientID
+	config.TraktClientID = "marrows-own-app"
+	t.Cleanup(func() { config.TraktClientID = was })
+	dir := release(t, "v0.1.7").Build(t)
+	before := contents(t, dir)
+	for range 2 { // starting again changes nothing more
+		a, err := New(cfgFor(dir))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := a.Trakt.App(ctx); !ok {
+			t.Error("Trakt is not ready")
+		}
+		a.Close()
+		after := contents(t, dir)
+		for _, r := range after["settings"] {
+			if r["key"] == "string trakt" && r["value"] != `string {"off":false}` {
+				t.Errorf("left in the settings: %s", r["value"])
+			}
+		}
+		other, own := after["trakt_links"][0], after["trakt_links"][1]
+		if other["needs_reconnect"] != "int64 1" || !strings.Contains(other["last_error"], "different Trakt app") {
+			t.Errorf("the link to another app: %v", other)
+		}
+		if own["client_id"] != "string marrows-own-app" {
+			t.Fatalf("not the link meant: %v", own)
+		}
+		// Those two columns apart, both links are as they were.
+		delete(before["trakt_links"][0], "needs_reconnect")
+		delete(before["trakt_links"][0], "last_error")
+		testutil.Kept(t, before, after, "settings", "storage_backends")
+	}
+}

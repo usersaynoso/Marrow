@@ -65,24 +65,28 @@ func TestTraktIsPerPerson(t *testing.T) {
 	}
 	want(ann, "POST", "/me/trakt/link", nil, 412)
 
-	// Only an admin sets the app. Its secret is never shown, and is dropped
-	// when it is no longer for the same app.
-	app := map[string]any{"enabled": true, "client_id": "their-app", "client_secret": "app-secret", "redirect_uri": trakt.DefaultRedirect}
+	// Only an admin switches Trakt on and off, and that is all there is to set.
+	const settings = `{"built_in":true,"enabled":true}`
 	want(ann, "GET", "/settings/trakt", nil, 403)
-	want(ann, "PUT", "/settings/trakt", app, 403)
-	want(e, "PUT", "/settings/trakt", app, 200)
-	app["client_secret"] = "********"
-	want(e, "PUT", "/settings/trakt", app, 200)
-	if a, ok := e.app.Trakt.App(context.Background()); !ok || a.Secret != "app-secret" {
-		t.Errorf("the mask replaced the secret: %v", ok)
+	want(ann, "PUT", "/settings/trakt", map[string]any{"enabled": false}, 403)
+	want(e, "PUT", "/settings/trakt", map[string]any{"client_id": "their-app"}, 400)
+	e.app.Trakt.BuiltIn = "built-in-app"
+	want(e, "PUT", "/settings/trakt", map[string]any{"enabled": false}, 200)
+	if s := get(ann); s.Ready || !s.HasApp {
+		t.Errorf("switched off: %+v", s)
 	}
-	app["client_id"] = "another-app"
-	want(e, "PUT", "/settings/trakt", app, 200)
-	if a, _ := e.app.Trakt.App(context.Background()); a.Secret != "" {
-		t.Error("one app's secret kept for another")
+	want(ann, "POST", "/me/trakt/link", nil, 412)
+	// An app sent by a page left open from 0.1.7 goes nowhere.
+	r := want(e, "PUT", "/settings/trakt", map[string]any{"enabled": true, "client_id": "their-app", "client_secret": "app-secret", "redirect_uri": "https://example.org"}, 200)
+	if got := strings.TrimSpace(string(r.body)); got != settings {
+		t.Errorf("settings: %s", got)
 	}
-	app["client_id"] = "two words"
-	want(e, "PUT", "/settings/trakt", app, 400)
+	if got := strings.TrimSpace(string(want(e, "GET", "/settings/trakt", nil, 200).body)); got != settings {
+		t.Errorf("settings: %s", got)
+	}
+	if a, ok := e.app.Trakt.App(context.Background()); !ok || a.ClientID != "built-in-app" {
+		t.Errorf("app %+v %v", a, ok)
+	}
 
 	var begun struct {
 		ID   string `json:"id"`

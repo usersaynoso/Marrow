@@ -26,6 +26,9 @@ func (a *App) buildPhase5(ctx context.Context) error {
 	a.Watch = a.newWatch()
 	a.Trakt = trakt.New(a.DB, a.Box, a.Settings, a.Watched, a.Hub, a.Log)
 	a.OnClose(a.Trakt.Close)
+	if err := a.Trakt.Tidy(ctx); err != nil {
+		a.Log.Warn("old Trakt settings were not cleared", "err", err)
+	}
 
 	a.Sched.Add(sched.Job{Name: "backup.scheduled", Label: "Back up the database", Every: 30 * time.Minute, Jitter: 0.1, StartDelay: 4 * time.Minute, Run: a.Backups.RunScheduled})
 	a.Sched.Add(sched.Job{Name: "health.watch", Label: "Run the health checks", Every: 30 * time.Minute, Jitter: 0.2, StartDelay: 6 * time.Minute, Run: a.watchHealth})

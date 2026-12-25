@@ -28,19 +28,15 @@ const (
 	// APIURL and AuthURL are Trakt's two hosts: signing in has its own.
 	APIURL  = "https://api.trakt.tv"
 	AuthURL = "https://auth.trakt.tv"
-	// DefaultRedirect is the redirect address Marrow's own Trakt app is
-	// registered with. Signing in with a code never opens it, but Trakt asks
-	// for it when a token is renewed.
-	DefaultRedirect = "urn:ietf:wg:oauth:2.0:oob"
+	// redirect is the redirect address Marrow's Trakt app is registered with,
+	// and has to match it exactly. Signing in with a code never opens it, but
+	// Trakt asks for it when a token is renewed. The page is docs/trakt.md.
+	redirect = "https://usersaynoso.github.io/Marrow/trakt"
 )
 
-// App is a Trakt app. Secret is empty for an app that was given none, which
-// is what Trakt does unless it is asked: it is then left out of every request.
-type App struct {
-	ClientID string
-	Secret   string
-	Redirect string
-}
+// App is Marrow's Trakt app. It has no client secret, which is what Trakt
+// does unless it is asked, so none is ever sent.
+type App struct{ ClientID string }
 
 // Tokens are what signing in and renewing give. A refresh token works once.
 type Tokens struct {
@@ -67,8 +63,10 @@ var (
 	ErrExpired = errors.New("the code has run out. Start again to get a new one")
 	// ErrSignedOut: Trakt no longer honours the tokens.
 	ErrSignedOut = errors.New("Trakt no longer accepts this connection")
+	// ErrOtherApp: the tokens were given to another Trakt app.
+	ErrOtherApp = errors.New("this connection was made with a different Trakt app, which Marrow no longer uses")
 	// ErrApp: the Trakt app itself was refused.
-	ErrApp        = errors.New("Trakt refused the app Marrow connects with. An admin can check it under Settings, Trakt")
+	ErrApp        = errors.New("Trakt refused the app Marrow connects with. Try again later, and check for a newer version of Marrow")
 	errUnreadable = errors.New("Trakt sent something Marrow could not read")
 	errUnexpected = errors.New("Trakt answered with something Marrow did not expect")
 	// ErrUnavailable: Trakt could not be reached, or was in trouble.
@@ -234,12 +232,9 @@ type Code struct {
 	Interval  int64  `json:"interval"`
 }
 
-// withApp adds the app to a request body, and its secret only if it has one.
+// withApp adds the app to a request body.
 func withApp(app App, body map[string]string) map[string]string {
 	body["client_id"] = app.ClientID
-	if app.Secret != "" {
-		body["client_secret"] = app.Secret
-	}
 	return body
 }
 
@@ -303,7 +298,7 @@ func (c *Client) DeviceToken(ctx context.Context, app App, device string) (Token
 // the answer has to be kept before anything else is done.
 func (c *Client) Renew(ctx context.Context, app App, refresh string) (Tokens, error) {
 	a, err := c.send(ctx, "POST", c.Auth+"/oauth/token", app, "", withApp(app, map[string]string{
-		"grant_type": "refresh_token", "refresh_token": refresh, "redirect_uri": app.Redirect,
+		"grant_type": "refresh_token", "refresh_token": refresh, "redirect_uri": redirect,
 	}))
 	if err != nil {
 		return Tokens{}, err

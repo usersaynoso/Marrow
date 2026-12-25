@@ -8,7 +8,7 @@ import { copyText } from '@/lib/clipboard'
 import { fmtAgo, fmtBytes, fmtIsoDate } from '@/lib/format'
 import { useMe, useRuntime } from '@/lib/session'
 import { useTheme } from '@/lib/theme'
-import { Badge, Button, ErrorNote, Field, Note, Panel, Section, Select, Spinner, Toggle } from '@/ui/kit'
+import { Badge, Button, ErrorNote, Field, IconButton, Note, Panel, Section, Select, Spinner, Toggle } from '@/ui/kit'
 import { Notes } from '@/ui/notes'
 import { Modal } from '@/ui/overlay'
 import { notify } from '@/ui/toast'
@@ -79,9 +79,51 @@ function ThisComputer({ os }: { os: string }) {
   )
 }
 
-type Release = { version: string; beta: boolean; page: string; published: string; file: string; file_url: string; file_size: number; docker_pull: string }
+type Step = { text: string; command: string }
+type How = { intro: string; guides: { title: string; steps: Step[] }[] }
+type Release = { version: string; beta: boolean; page: string; published: string; file: string; file_url: string; file_size: number; how: How | null }
 type ReleaseNote = { version: string; beta: boolean; published: string; page: string; body: string }
 type UpdateStatus = { current: string; channel: 'stable' | 'beta'; checked_at: number; latest: Release | null; available: boolean; error: string; notes?: ReleaseNote[] }
+
+/** A command to run by hand, with a button that copies it. */
+function Command({ command }: { command: string }) {
+  return (
+    <div className="mt-1.5 flex items-center gap-1.5">
+      <pre className="min-w-0 flex-1 overflow-x-auto rounded-xl bg-raised p-3 font-mono text-[13px] text-ink">{command}</pre>
+      <IconButton label={`Copy ${command}`} onClick={() => void copyText(command).then((copied) => (copied ? notify.success('Copied') : notify.error('Could not copy', 'Select the command and copy it by hand.')))}>
+        <Copy />
+      </IconButton>
+    </div>
+  )
+}
+
+/** The steps to a newer version, one list for each way Marrow may be installed here. */
+function Steps({ how }: { how: How }) {
+  return (
+    <div className="space-y-4 text-[13px] text-muted">
+      {how.intro && <p>{how.intro}</p>}
+      {how.guides.map((g) => (
+        <section key={g.title} className="space-y-2">
+          {g.title && <h3 className="text-sm font-medium text-ink">{g.title}</h3>}
+          <ol className="list-decimal space-y-2 pl-5">
+            {g.steps.map((s) => (
+              <li key={s.text}>
+                {s.text}
+                {s.command && <Command command={s.command} />}
+              </li>
+            ))}
+          </ol>
+        </section>
+      ))}
+      <p>
+        That is all. Marrow updates its own database the first time the new version starts, and keeps your library and settings.{' '}
+        <a href="https://github.com/usersaynoso/Marrow/blob/main/docs/updating.md" target="_blank" rel="noreferrer" className="font-medium text-accent hover:underline">
+          More about updating
+        </a>
+      </p>
+    </div>
+  )
+}
 
 /** Whether a newer Marrow is out, on the channel the admin chose, and how to get it on this computer. */
 function Updates() {
@@ -132,28 +174,13 @@ function Updates() {
                 <p className="flex flex-wrap items-center gap-2 text-sm font-medium">
                   Marrow {r.version} is out. You have {d.current}.{r.beta && <Badge tone="warn">Beta</Badge>}
                 </p>
-                {r.docker_pull ? (
-                  <>
-                    <p className="text-[13px] text-muted">Marrow runs in a container here, so it cannot replace itself. On the machine that runs it, fetch the new image, then start the container again from it:</p>
-                    <div className="flex items-center gap-2">
-                      <pre className="min-w-0 flex-1 overflow-x-auto rounded-xl bg-raised p-3 font-mono text-[13px]">{r.docker_pull}</pre>
-                      <Button icon={<Copy />} onClick={() => void copyText(r.docker_pull).then((copied) => (copied ? notify.success('Copied') : notify.error('Could not copy', 'Select the command and copy it by hand.')))}>
-                        Copy
-                      </Button>
-                    </div>
-                  </>
-                ) : r.file_url ? (
-                  <p className="text-[13px] text-muted">
-                    {r.file} ({fmtBytes(r.file_size)}) is the download for this computer. Open it and install over the top; your library and settings stay as they are.
-                  </p>
-                ) : (
-                  <p className="text-[13px] text-muted">This release has no ready-made download for this computer. The release page lists every file.</p>
-                )}
+                {r.how ? <Steps how={r.how} /> : <p className="text-[13px] text-muted">This release has no ready-made download for this computer. The release page lists every file.</p>}
                 <div className="flex flex-wrap gap-2.5">
-                  {r.file_url && (
+                  {/* With more than one guide the right file depends on which applies, so the steps fetch it. */}
+                  {r.file_url && r.how?.guides.length === 1 && (
                     <a href={r.file_url} rel="noreferrer">
                       <Button variant="primary" icon={<Download />}>
-                        Download {r.version}
+                        Download {r.version} ({fmtBytes(r.file_size)})
                       </Button>
                     </a>
                   )}
