@@ -22,6 +22,10 @@ Marrow only talks to outside services to do a job you have set it up for. Each o
 | OpenSubtitles | Only if you set up subtitles. | The titles subtitles are wanted for. |
 | Notification services (Discord, Slack, Telegram, Pushover, ntfy and others) | Only if you add one. | The messages you asked for, such as "Download finished". |
 | Your media server (Plex, Jellyfin, Emby) | Only if you add one. | Requests to refresh its library. |
+| Import lists | Only if you add one. | A request for the list you chose. |
+| Remote storage | Only if you add storage that is not on your machine. | Your files, to the storage you chose. |
+| Cloudflare Tunnel | Only if you turn on remote access through it. | Traffic between you and your Marrow passes through Cloudflare. |
+| Your sign-in provider (OpenID Connect) | Only if you set one up. | The sign-in itself. |
 | Trakt | Only for people who connect their own Trakt account. | See below. |
 
 ## Trakt

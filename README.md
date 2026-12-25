@@ -171,7 +171,7 @@ More detail, including reverse proxies and where each system keeps its data, is 
 ## First run
 
 1. Open `http://localhost:7373` on the machine Marrow runs on.
-2. Follow the wizard: it creates your admin account and asks where your films and series live.
+2. Follow the wizard: it creates your admin account. Then say where your films and series live, under Settings, Storage and folders.
 3. Paste in a free [TMDB API key](https://www.themoviedb.org/settings/api), which Marrow uses to look titles up.
 4. Add a download client under Settings, Download clients.
 5. Add an indexer under Settings, Indexers. The ready-made ones take one click.

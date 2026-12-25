@@ -52,4 +52,4 @@ Marrow answers the parts of each API these tools commonly use:
 - **Radarr and Sonarr (API v3):** system status, quality profiles (Marrow's presets), root folders, tags, lookup, listing, adding, updating, deleting, the queue, and search and refresh commands.
 - **Overseerr (API v1):** status, the signed-in user, search, film and series details, listing requests and making one.
 
-It is a subset, not the whole API. A tool that depends on something else (custom formats, release profiles, per-episode endpoints, Overseerr's issue tracker) will not work fully. Compatibility has been tested against Marrow's own test suite, not against each third-party tool.
+It is a subset, not the whole API. A tool that depends on something else (custom formats, release profiles, Overseerr's issue tracker) will not work fully. Compatibility has been tested against Marrow's own test suite, not against each third-party tool.
