@@ -142,7 +142,9 @@ func TestQBittorrent(t *testing.T) {
 {"hash":"AAAA","name":"Done","state":"stalledUP","progress":1,"size":100,"content_path":"/downloads/Done","category":"marrow"},
 {"hash":"bbbb","name":"Going","state":"downloading","progress":0.5,"size":200,"dlspeed":1000,"eta":100,"num_seeds":4,"save_path":"/downloads/","category":"marrow"},
 {"hash":"cccc","name":"Stuck","state":"stalledDL","progress":0.1,"eta":8640000},
-{"hash":"dddd","name":"Broken","state":"missingFiles"}]`))
+{"hash":"dddd","name":"Broken","state":"missingFiles"},
+{"hash":"eeee","infohash_v1":"FFFF","infohash_v2":"eeee0000","name":"Hybrid","state":"downloading"},
+{"hash":"abab","infohash_v1":"abab","infohash_v2":"","name":"Plain","state":"downloading"}]`))
 	})
 	mux.HandleFunc("/api/v2/torrents/delete", func(w http.ResponseWriter, r *http.Request) {
 		if authed(w, r) {
@@ -168,7 +170,7 @@ func TestQBittorrent(t *testing.T) {
 	}
 	expire = true // the session dies: the next call must log in again
 	items, err := c.Items(ctx)
-	if err != nil || len(items) != 4 || logins != 2 {
+	if err != nil || len(items) != 6 || logins != 2 {
 		t.Fatalf("items: %v, %d items, %d logins", err, len(items), logins)
 	}
 	if it := find(items, "aaaa"); it == nil || it.State != StateCompleted || it.OutputPath != "/downloads/Done" {
@@ -182,6 +184,12 @@ func TestQBittorrent(t *testing.T) {
 	}
 	if it := find(items, "dddd"); it.State != StateFailed || it.Error == "" {
 		t.Errorf("failed: %+v", it)
+	}
+	if it := find(items, "eeee"); it == nil || strings.Join(it.Aliases, ",") != "ffff,eeee0000" {
+		t.Errorf("a hybrid torrent must answer to both its hashes: %+v", it)
+	}
+	if it := find(items, "abab"); it == nil || len(it.Aliases) != 0 {
+		t.Errorf("a plain torrent has one ID: %+v", it)
 	}
 	if err := c.Remove(ctx, "aaaa", true); err != nil || deleted != "aaaa|true" {
 		t.Errorf("remove: %v %q", err, deleted)

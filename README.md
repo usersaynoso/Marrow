@@ -189,7 +189,7 @@ The installed Windows and Mac programs keep everything in your own user folder, 
 - **Indexers.** The Pirate Bay, YTS, LimeTorrents and Torrents-CSV ready-made, plus Torznab, Newznab and Cardigann definitions.
 - **Download clients.** qBittorrent, Transmission, Deluge, rTorrent, SABnzbd, NZBGet and a blackhole folder.
 - **Sensible choices.** Releases are scored on quality, size, seeders and age. A torrent with one seeder, or an old Usenet post, is marked down.
-- **Recovery.** Stalled and bad downloads are blocklisted and replaced. Delete a file you do not like and its release is blocked too, unless you untick the box.
+- **Recovery.** Stalled and bad downloads are blocklisted and replaced. With qBittorrent and NZBGet, a fake with a program inside is dropped as soon as the program shows, not after the whole download. Delete a file you do not like and its release is blocked too, unless you untick the box.
 
 **Your library**
 

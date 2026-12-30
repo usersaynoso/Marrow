@@ -32,14 +32,17 @@ const (
 
 // Item is one download as reported by a client.
 type Item struct {
-	ID         string  `json:"id"`
-	Name       string  `json:"name"`
-	State      string  `json:"state"`
-	Progress   float64 `json:"progress"` // 0 to 1
-	SizeBytes  int64   `json:"size_bytes"`
-	SpeedBps   int64   `json:"speed_bps"`
-	ETASeconds int64   `json:"eta_seconds"` // -1 unknown
-	Seeders    int     `json:"seeders"`
+	ID string `json:"id"`
+	// Aliases are other IDs the same download answers to. A hybrid torrent
+	// has a v1 and a v2 info hash, and qBittorrent lists it under the v2 one.
+	Aliases    []string `json:"-"`
+	Name       string   `json:"name"`
+	State      string   `json:"state"`
+	Progress   float64  `json:"progress"` // 0 to 1
+	SizeBytes  int64    `json:"size_bytes"`
+	SpeedBps   int64    `json:"speed_bps"`
+	ETASeconds int64    `json:"eta_seconds"` // -1 unknown
+	Seeders    int      `json:"seeders"`
 	// Stalled: a torrent that wants data and has nobody to get it from.
 	Stalled    bool   `json:"stalled"`
 	OutputPath string `json:"output_path"` // on the client's filesystem

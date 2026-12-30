@@ -70,11 +70,11 @@ type Service struct {
 }
 
 var (
-	videoExt   = map[string]bool{".mkv": true, ".mp4": true, ".m4v": true, ".avi": true, ".mov": true, ".wmv": true, ".ts": true, ".m2ts": true, ".webm": true, ".mpg": true, ".mpeg": true, ".flv": true, ".divx": true, ".ogm": true}
+	videoExt   = release.VideoExt
 	subExt     = map[string]bool{".srt": true, ".vtt": true}
-	archiveExt = map[string]bool{".rar": true, ".zip": true, ".7z": true, ".r00": true, ".001": true}
+	archiveExt = release.ArchiveExt
 	// Things no video release has any business containing.
-	dangerExt = map[string]bool{".exe": true, ".scr": true, ".bat": true, ".cmd": true, ".com": true, ".lnk": true, ".msi": true, ".vbs": true, ".ps1": true, ".js": true, ".jar": true, ".apk": true, ".dmg": true}
+	dangerExt = release.ProgramExt
 	reSample  = regexp.MustCompile(`(?i)(^|[^a-z])sample([^a-z]|$)`)
 	reTrailer = regexp.MustCompile(`(?i)(^|[^a-z])(trailer|teaser|featurette|preview)([^a-z]|$)`)
 	extraDirs = map[string]bool{"sample": true, "samples": true, "extras": true, "extra": true, "featurettes": true, "behind the scenes": true, "deleted scenes": true, "interviews": true, "trailers": true, "shorts": true, "bonus": true, "proof": true, "screens": true}
@@ -588,6 +588,12 @@ func (s *Service) run(ctx context.Context, q *queueRow, it *item, force bool) (o
 			}
 		}
 		if !force && info != nil && info.Duration > 0 && expected >= 600 && info.Duration < expected*0.4 {
+			// A program beside one short clip is a known kind of fake: the
+			// clip is only there to make the download look like a video.
+			if len(sorted.videos) == 1 && len(sorted.danger) > 0 {
+				out.fail = fmt.Sprintf("fake release: it contains %s, and its only video is %s long but should be about %s", sorted.danger[0], human(info.Duration), human(expected))
+				return
+			}
 			out.quarantine = fmt.Sprintf("%s is %s long but should be about %s - probably a sample or the wrong file. Retry with \"import anyway\" if it is right", u.file.name(), human(info.Duration), human(expected))
 			return
 		}

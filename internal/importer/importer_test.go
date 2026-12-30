@@ -231,6 +231,14 @@ func TestFakesSamplesAndArchives(t *testing.T) {
 		t.Errorf("an executable-only download: %q", r)
 	}
 
+	// A program with a short clip beside it, to pass for a real download.
+	e.probe["readme.mkv"] = &mediainfo.Info{Container: "matroska", Duration: 1440, Video: &mediainfo.Video{Codec: "h264", Width: 1920, Height: 1080}}
+	decoy := e.enqueue(id, "Dune.2021.1080p.WEB-DL", e.download("decoy", map[string]int{"Dune.2021.1080p.exe": 3000, "readme/readme.mkv": 4000}), "torrent", "")
+	_ = e.svc.Import(e.ctx, decoy, false)
+	if r := e.queue.failed[decoy]; !strings.Contains(r, "fake release") || !strings.Contains(r, "24 minutes") {
+		t.Errorf("an executable with a decoy clip: %q", r)
+	}
+
 	e.bad["Dune.2021.1080p.WEB-DL.mkv"] = true
 	notVideo := e.enqueue(id, "Dune.2021.1080p.WEB-DL", e.download("notvideo", map[string]int{"Dune.2021.1080p.WEB-DL.mkv": 4000}), "torrent", "")
 	_ = e.svc.Import(e.ctx, notVideo, false)

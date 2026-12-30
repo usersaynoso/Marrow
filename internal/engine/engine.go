@@ -76,6 +76,8 @@ type Engine struct {
 	itemLock map[int64]*sync.Mutex
 	memory   map[string]remembered
 	speeds   speedBook
+	// listed holds the queue IDs whose file list has been looked at.
+	listed sync.Map
 }
 
 type cachedIndexer struct {

@@ -150,6 +150,8 @@ func (q *qbittorrent) Items(ctx context.Context) ([]Item, error) {
 	}
 	var raw []struct {
 		Hash        string  `json:"hash"`
+		HashV1      string  `json:"infohash_v1"`
+		HashV2      string  `json:"infohash_v2"`
 		Name        string  `json:"name"`
 		State       string  `json:"state"`
 		Progress    float64 `json:"progress"`
@@ -167,6 +169,11 @@ func (q *qbittorrent) Items(ctx context.Context) ([]Item, error) {
 	out := make([]Item, 0, len(raw))
 	for _, t := range raw {
 		it := Item{ID: strings.ToLower(t.Hash), Name: t.Name, Progress: t.Progress, SizeBytes: t.Size, SpeedBps: t.DLSpeed, ETASeconds: t.ETA, Seeders: t.NumSeeds, Category: t.Category, OutputPath: t.ContentPath}
+		for _, h := range []string{t.HashV1, t.HashV2} {
+			if h = strings.ToLower(h); h != "" && h != it.ID {
+				it.Aliases = append(it.Aliases, h)
+			}
+		}
 		if it.OutputPath == "" && t.SavePath != "" {
 			it.OutputPath = strings.TrimRight(t.SavePath, `/\`) + "/" + t.Name
 		}

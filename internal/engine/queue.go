@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -98,6 +99,13 @@ func (e *Engine) PollQueue(ctx context.Context) error {
 		for i := range items {
 			index[strings.ToLower(items[i].ID)] = &items[i]
 		}
+		for i := range items {
+			for _, alias := range items[i].Aliases {
+				if k := strings.ToLower(alias); index[k] == nil {
+					index[k] = &items[i]
+				}
+			}
+		}
 		for _, q := range list {
 			it := index[strings.ToLower(q.ClientItemID)]
 			if it == nil {
@@ -108,10 +116,103 @@ func (e *Engine) PollQueue(ctx context.Context) error {
 				}
 				continue
 			}
+			// Found under another of its IDs: keep the one the client uses,
+			// because pausing, removing and watching all ask for it by that.
+			if !strings.EqualFold(it.ID, q.ClientItemID) {
+				if _, err := e.DB.ExecContext(ctx, `UPDATE queue_items SET client_item_id = ? WHERE id = ?`, it.ID, q.ID); err != nil {
+					e.Log.Warn("could not save a download's new ID", "release", q.Title, "err", err)
+				}
+				q.ClientItemID = it.ID
+			}
+			if program := e.fakeProgram(ctx, cl, cr, q, it); program != "" {
+				e.failQueue(ctx, q, "fake release: it contains "+program, true, cfg)
+				continue
+			}
 			e.applyItem(ctx, q, it, cr, cfg)
 		}
 	}
 	return firstErr
+}
+
+// fakeProgram looks at what a download is made of while it is still arriving,
+// so a fake is dropped before all of it has been fetched. It names the program
+// found, or returns "". Clients that cannot say what is in a download leave it
+// to the import.
+func (e *Engine) fakeProgram(ctx context.Context, cl download.Client, cr *ClientRow, q queueRow, it *download.Item) string {
+	if it.State == download.StateFailed {
+		return ""
+	}
+	lctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	switch w := cl.(type) {
+	case download.TorrentWatcher:
+		// A torrent's file list never changes: one look is enough.
+		if _, done := e.listed.Load(q.ID); done {
+			return ""
+		}
+		t, err := w.WatchTorrent(lctx, q.ClientItemID)
+		if err != nil || len(t.Files) == 0 {
+			return "" // a magnet link has no file list yet: look again next time
+		}
+		e.listed.Store(q.ID, true)
+		files := make([]release.FileInfo, 0, len(t.Files))
+		for _, f := range t.Files {
+			files = append(files, release.FileInfo{Name: f.Name, Size: f.Size})
+		}
+		return release.FakeProgram(files)
+	case download.UsenetWatcher:
+		if it.State == download.StateCompleted {
+			return "" // the import looks at the finished files
+		}
+		// Nothing new can appear in a job that is only waiting. One that is
+		// arriving is looked at every time, as its RAR volumes give up their
+		// contents bit by bit.
+		_, done := e.listed.Load(q.ID)
+		if done && it.State != download.StateDownloading {
+			return ""
+		}
+		job, err := w.WatchUsenet(lctx, q.ClientItemID)
+		if err != nil || !job.Queued {
+			return ""
+		}
+		e.listed.Store(q.ID, true)
+		// The list leaves out finished files and may hold made-up names, so
+		// "there is no video" proves nothing here: only a big program does.
+		for _, f := range job.Files {
+			if release.BigProgram(f.Name, f.Size) {
+				return f.Name
+			}
+		}
+		if job.DestDir != "" {
+			if name := bigProgramUnder(lctx, download.MapPath(job.DestDir, cr.Mappings)); name != "" {
+				return name
+			}
+		}
+		if job.FinalDir != "" {
+			return bigProgramUnder(lctx, filepath.Join(download.MapPath(job.FinalDir, cr.Mappings), "_unpack"))
+		}
+	}
+	return ""
+}
+
+// bigProgramUnder finds a large program in a folder that is being unpacked
+// into. A folder that is missing or cannot be read holds none.
+func bigProgramUnder(ctx context.Context, dir string) string {
+	found, seen := "", 0
+	_ = filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if seen++; ctx.Err() != nil || seen > 20000 {
+			return fs.SkipAll
+		}
+		if err != nil || !d.Type().IsRegular() {
+			return nil
+		}
+		if info, err := d.Info(); err == nil && release.BigProgram(d.Name(), info.Size()) {
+			found = d.Name()
+			return fs.SkipAll
+		}
+		return nil
+	})
+	return found
 }
 
 func (e *Engine) applyItem(ctx context.Context, q queueRow, it *download.Item, cr *ClientRow, cfg Config) {
